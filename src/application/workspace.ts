@@ -11,6 +11,7 @@ export function workspace(store:WorkspaceStore){
  return {...store,
  prepare(id:string,accountId:string){
   const input=store.handoffInput(id,accountId);
+  if(input.account.disabled_at)throw new DomainError('ACCOUNT_DISABLED','Account alias is disabled.');
   if(input.quota?.status==='exhausted')throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Wait until the same scope is restored.',429);
   return {...packet(input),officialUrl:officialUrl(input.account.surface as Surface),accountId,accountLabel:String(input.account.display_name),mode:'manual_google' as const,quotaStatus:input.quota?.status??'unknown'};
  },
