@@ -1,35 +1,14 @@
-import {randomUUID} from 'node:crypto';
-import type {DatabaseSync,SQLInputValue} from 'node:sqlite';
+import type {WorkspaceStore} from './ports.ts';
 import {DomainError,contextText,officialUrl} from '../domain/rules.ts';
 import type {Surface} from '../domain/rules.ts';
-const now=()=>new Date().toISOString();
-type Row=Record<string,unknown>;
-export function workspace(db:DatabaseSync){
- const all=(sql:string,...args:SQLInputValue[])=>db.prepare(sql).all(...args) as Row[];
- const one=(sql:string,...args:SQLInputValue[])=>db.prepare(sql).get(...args) as Row|undefined;
- const run=(sql:string,...args:SQLInputValue[])=>db.prepare(sql).run(...args);
- function requireRow(row:Row|undefined){if(!row)throw new DomainError('NOT_FOUND','Record not found.',404);return row;}
- function project(id:string,active=false){const p=requireRow(one('SELECT * FROM projects WHERE id=?',id));if(active&&p.archived_at)throw new DomainError('ARCHIVED','Restore the project first.');return p;}
- function chat(id:string,active=false){const c=requireRow(one('SELECT * FROM chats WHERE id=?',id));if(active){project(String(c.project_id),true);if(c.archived_at)throw new DomainError('ARCHIVED','Restore the chat first.');}return c;}
- function tx<T>(fn:()=>T){db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}}
- function version(row:Row,expected:number){if(row.version!==expected)throw new DomainError('VERSION_CONFLICT','Reload before editing.',409);}
- function instructions(id:string){return one('SELECT * FROM instruction_versions WHERE project_id=? ORDER BY version DESC LIMIT 1',id);}
- return {
- projects:()=>all('SELECT * FROM projects ORDER BY updated_at DESC,id DESC LIMIT 100'),
- createProject(name:string,content:string){return tx(()=>{const id=randomUUID(),t=now();run('INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?)',id,name,t,t);run('INSERT INTO instruction_versions VALUES(?,?,?,?,?)',randomUUID(),id,1,content,t);return project(id);});},
- editProject(id:string,input:{name?:string;archived?:boolean;version:number}){return tx(()=>{const p=project(id);version(p,input.version);const archived=input.archived===undefined?p.archived_at:input.archived?now():null;run('UPDATE projects SET name=?,archived_at=?,updated_at=?,version=version+1 WHERE id=?',input.name??String(p.name),archived as string|null,now(),id);return project(id);});},
- instructions(id:string){project(id);return instructions(id);},
- saveInstructions(id:string,content:string,expected:number){return tx(()=>{project(id,true);const old=instructions(id);if(old?.version!==expected)throw new DomainError('VERSION_CONFLICT','Instructions changed; reload.',409);run('INSERT INTO instruction_versions VALUES(?,?,?,?,?)',randomUUID(),id,expected+1,content,now());return instructions(id);});},
- chats(id:string){project(id);return all('SELECT * FROM chats WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT 100',id);},
- createChat(id:string,title:string){return tx(()=>{project(id,true);const cid=randomUUID(),t=now();run('INSERT INTO chats(id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?)',cid,id,title,t,t);run('INSERT INTO drafts(chat_id,updated_at) VALUES(?,?)',cid,t);return chat(cid);});},
- editChat(id:string,input:{title?:string;archived?:boolean;version:number}){return tx(()=>{const c=chat(id);project(String(c.project_id),true);version(c,input.version);const archived=input.archived===undefined?c.archived_at:input.archived?now():null;run('UPDATE chats SET title=?,archived_at=?,updated_at=?,version=version+1 WHERE id=?',input.title??String(c.title),archived as string|null,now(),id);return chat(id);});},
- thread(id:string){chat(id);return {messages:all('SELECT * FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 100',id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
- saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{chat(id,true);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
- appendMessage(id:string,role:'user'|'assistant',content:string){return tx(()=>{chat(id,true);const seq=Number(one('SELECT COALESCE(MAX(sequence),0)+1 AS next FROM messages WHERE chat_id=?',id)?.next);const mid=randomUUID();run('INSERT INTO messages VALUES(?,?,?,?,?,?)',mid,id,seq,role,content,now());return requireRow(one('SELECT * FROM messages WHERE id=?',mid));});},
- accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a ORDER BY a.created_at,a.id LIMIT 100'),
- createAccount(name:string,surface:Surface,profileLabel?:string){const id=randomUUID(),t=now();run('INSERT INTO accounts(id,display_name,surface,profile_label,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,name,surface,profileLabel??null,t,t);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));},
- editAccount(id:string,input:{displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean}){return tx(()=>{const a=requireRow(one('SELECT * FROM accounts WHERE id=?',id));run('UPDATE accounts SET display_name=?,profile_label=?,confirmation=?,disabled_at=?,updated_at=? WHERE id=?',input.displayName??String(a.display_name),input.profileLabel??(a.profile_label as string|null),input.confirmed===undefined?String(a.confirmation):input.confirmed?'user_confirmed':'unconfirmed',input.disabled===undefined?(a.disabled_at as string|null):input.disabled?now():null,now(),id);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));});},
- observeQuota(id:string,input:{status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string}){requireRow(one('SELECT * FROM accounts WHERE id=?',id));const qid=randomUUID();run('INSERT INTO quota_observations VALUES(?,?,?,?,?,?,?)',qid,id,input.status,input.remaining??null,input.unit??null,now(),'manual');return requireRow(one('SELECT * FROM quota_observations WHERE id=?',qid));},
- prepare(id:string,accountId:string){const c=chat(id,true),a=requireRow(one('SELECT * FROM accounts WHERE id=?',accountId));if(a.disabled_at)throw new DomainError('ACCOUNT_DISABLED','Account alias is disabled.');const q=one('SELECT status FROM quota_observations WHERE account_id=? ORDER BY observed_at DESC,rowid DESC LIMIT 1',accountId);if(q?.status==='exhausted')throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Wait until the same scope is restored.',429);const d=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));const prompt=String(d.text);if(!prompt.trim())throw new DomainError('EMPTY_PROMPT','Enter and save a prompt first.');const count=Number(one('SELECT COUNT(*) AS n FROM messages WHERE chat_id=?',id)?.n);const history=all('SELECT role,content FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 12',id).reverse().map(m=>({role:String(m.role),content:String(m.content)}));const packet=contextText(String(instructions(String(c.project_id))?.content??''),history,prompt,JSON.parse(String(d.settings_json)));const older=count-history.length;return {...packet,omitted:packet.omitted+older,content:packet.content.replace('Omitted earlier turns: '+packet.omitted,'Omitted earlier turns: '+(packet.omitted+older)),officialUrl:officialUrl(a.surface as Surface),accountId,accountLabel:String(a.display_name),mode:'manual_google',quotaStatus:q?.status??'unknown'};}
- };
+export function workspace(store:WorkspaceStore){
+ return {...store,prepare(id:string,accountId:string){
+  const input=store.handoffInput(id,accountId);
+  if(input.account.disabled_at)throw new DomainError('ACCOUNT_DISABLED','Account alias is disabled.');
+  if(input.quota?.status==='exhausted')throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Wait until the same scope is restored.',429);
+  const prompt=String(input.draft.text);
+  if(!prompt.trim())throw new DomainError('EMPTY_PROMPT','Enter and save a prompt first.');
+  const packet=contextText(input.instructions,input.history,prompt,JSON.parse(String(input.draft.settings_json)),input.total);
+  return {...packet,officialUrl:officialUrl(input.account.surface as Surface),accountId,accountLabel:String(input.account.display_name),mode:'manual_google' as const,quotaStatus:input.quota?.status??'unknown'};
+ }};
 }

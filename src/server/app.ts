@@ -16,13 +16,13 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
   if(req.headers.host!==host||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
   if(req.url.startsWith('/api/v1/')&&req.url!=='/api/v1/health'&&req.url!=='/api/v1/session'){
    const supplied=req.headers['x-shadowbridge-session'];
-   if(typeof supplied!=='string'||supplied.length!==token.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(token)))throw new DomainError('UNAUTHORIZED','Local session required.',401);
+   if(typeof supplied!=='string'||!/^[0-9a-f]{64}$/.test(supplied)||!timingSafeEqual(Buffer.from(supplied),Buffer.from(token)))throw new DomainError('UNAUTHORIZED','Local session required.',401);
    if(req.method!=='GET'&&req.headers.origin!==origin)throw new DomainError('FORBIDDEN','Same-origin mutation required.',403);
   }
  });
  app.setErrorHandler((e,req,reply)=>{
  const domain=e instanceof DomainError,validation=e instanceof ZodError;
- const status=domain?e.status:validation?400:(typeof e.statusCode==='number'&&e.statusCode>=400&&e.statusCode<500?e.statusCode:500);
+ const status=domain?e.status:validation?400:(typeof e==='object'&&e!==null&&'statusCode' in e&&typeof e.statusCode==='number'&&e.statusCode>=400&&e.statusCode<500?e.statusCode:500);
  return reply.code(status).send({error:{code:domain?e.code:validation?'VALIDATION_ERROR':status===500?'INTERNAL_ERROR':'REQUEST_ERROR',message:domain?e.message:validation?'Invalid request data.':status===500?'Local operation failed.':'Request rejected.',requestId:req.id,retryable:false}});
  });
  const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
