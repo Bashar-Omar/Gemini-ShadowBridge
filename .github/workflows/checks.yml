@@ -1,0 +1,33 @@
+name: Workspace checks
+on:
+  pull_request:
+  push:
+    branches: [feat/mvp-local-workspace]
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install (bootstrap until reviewed lockfile exists)
+        run: npm install --ignore-scripts
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Upload generated lockfile for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lockfile-${{ matrix.os }}
+          path: package-lock.json
+          if-no-files-found: ignore
