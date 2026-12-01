@@ -18,7 +18,7 @@ export function lockDirectory(dir:string){
 export function openDatabase(path:string){
  const db=new DatabaseSync(path);
  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
- const migrations=['001_init.sql','002_manual_jobs.sql'];
+ const migrations=['001_init.sql','002_manual_jobs.sql','003_assets.sql'];
  try{
  db.exec('BEGIN IMMEDIATE');
  for(const [index,file] of migrations.entries()){

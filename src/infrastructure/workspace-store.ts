@@ -1,6 +1,8 @@
 import {randomUUID,createHash} from 'node:crypto';
 import type {DatabaseSync,SQLInputValue} from 'node:sqlite';
 import {DomainError} from '../domain/rules.ts';
+import {kind} from '../domain/media.ts';
+import type {AssetRecord,MediaBlob,ReferenceSnapshot} from '../domain/media.ts';
 import type {Surface} from '../domain/rules.ts';
 const now=()=>new Date().toISOString();
 import {nextJobState} from '../domain/jobs.ts';
@@ -19,19 +21,36 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
  function quota(id:string){return one('SELECT * FROM quota_observations WHERE account_id=? ORDER BY observed_at DESC,rowid DESC LIMIT 1',id);}
  function account(id:string){return requireRow(one('SELECT * FROM accounts WHERE id=?',id));}
+ const assetQuery='SELECT a.*,b.bytes,b.mime FROM assets a JOIN asset_blobs b ON a.sha256=b.sha256';
+ function asset(projectId:string,assetId:string):AssetRecord{return requireRow(one(assetQuery+' WHERE a.project_id=? AND a.id=?',projectId,assetId)) as AssetRecord;}
+ function references(projectId:string,settings:Record<string,unknown>):ReferenceSnapshot[]{
+  const ids=settings.referenceAssetIds??[];
+  if(!Array.isArray(ids)||ids.length>8||new Set(ids).size!==ids.length)throw new DomainError('INVALID_REFERENCE','Select at most eight distinct project assets.');
+  return ids.map(id=>{if(typeof id!=='string')throw new DomainError('INVALID_REFERENCE','Invalid reference.');const a=asset(projectId,id);
+    if(a.archived_at)throw new DomainError('INVALID_REFERENCE','Archived assets cannot be selected.');
+    return {id:a.id,filename:a.filename,sha256:a.sha256,mime:a.mime,review:a.review,note:a.note};
+  });
+ }
+ function validateImport(projectId:string,jobId?:string){
+  project(projectId,true);
+  if(!jobId)return;
+  const job=requireRow(one('SELECT j.*,c.project_id,c.archived_at FROM jobs j JOIN chats c ON j.chat_id=c.id WHERE j.id=? AND c.project_id=?',jobId,projectId));
+  if(job.archived_at)throw new DomainError('ARCHIVED','Restore the chat first.');
+  if(job.operation==='text'||!['user_submitted','needs_reconciliation','succeeded'].includes(String(job.state)))throw new DomainError('INVALID_TRANSITION','Only submitted or reconciling media jobs accept media.');
+ }
  function snapshot(id:string,accountId:string):HandoffInput{
   const c=chat(id,true),a=account(accountId);
   const draft=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));
   const stats=requireRow(one('SELECT COUNT(*) AS n,COALESCE(MAX(sequence),0) AS seq FROM messages WHERE chat_id=?',id));
   const history=all('SELECT role,content FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 12',id).reverse().map(m=>({role:String(m.role),content:String(m.content)}));
   const ins=requireRow(instructions(String(c.project_id)));
-  return {account:a,quota:quota(accountId),draft,instructions:String(ins.content),instructionVersionId:String(ins.id),history,total:Number(stats.n),throughSequence:Number(stats.seq)};
+  return {account:a,quota:quota(accountId),draft,instructions:String(ins.content),instructionVersionId:String(ins.id),history,total:Number(stats.n),throughSequence:Number(stats.seq),references:references(String(c.project_id),JSON.parse(String(draft.settings_json)))};
  }
  function event(id:string,from:string|null,to:string,reason:string){run('INSERT INTO job_events VALUES(?,?,?,?,?,?)',randomUUID(),id,from,to,reason,now());}
  function change(job:Row,next:JobState,reason:string){run('UPDATE jobs SET state=?,updated_at=? WHERE id=?',next,now(),String(job.id));event(String(job.id),String(job.state),next,reason);}
  function jobDetail(id:string){
   const job=requireRow(one('SELECT * FROM jobs WHERE id=?',id));
-  return {job,packet:requireRow(one('SELECT * FROM context_packets WHERE id=?',String(job.context_packet_id))),events:all('SELECT * FROM job_events WHERE job_id=? ORDER BY rowid',id)};
+  return {job,packet:requireRow(one('SELECT * FROM context_packets WHERE id=?',String(job.context_packet_id))),events:all('SELECT * FROM job_events WHERE job_id=? ORDER BY rowid',id),assets:all(assetQuery+' WHERE a.job_id=?',id) as AssetRecord[]};
  }
  function addMessage(id:string,role:'user'|'assistant',content:string,jobId?:string,accountId?:string,source='manual_note'){
   const seq=Number(one('SELECT COALESCE(MAX(sequence),0)+1 AS next FROM messages WHERE chat_id=?',id)?.next),mid=randomUUID(),t=now();
@@ -49,7 +68,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  createChat(id:string,title:string){return tx(()=>{project(id,true);const cid=randomUUID(),t=now();run('INSERT INTO chats(id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?)',cid,id,title,t,t);run('INSERT INTO drafts(chat_id,updated_at) VALUES(?,?)',cid,t);return chat(cid);});},
  editChat(id:string,input:{title?:string;archived?:boolean;version:number}){return tx(()=>{const c=chat(id);project(String(c.project_id),true);version(c,input.version);const archived=input.archived===undefined?c.archived_at:input.archived?now():null;run('UPDATE chats SET title=?,archived_at=?,updated_at=?,version=version+1 WHERE id=?',input.title??String(c.title),archived as string|null,now(),id);return chat(id);});},
  thread(id:string){chat(id);return {messages:all('SELECT * FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 100',id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
- saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{chat(id,true);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
+ saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{const c=chat(id,true);references(String(c.project_id),input.settings);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
  appendMessage(id:string,role:'user'|'assistant',content:string){return tx(()=>{chat(id,true);return addMessage(id,role,content);});},
  accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a ORDER BY a.created_at,a.id LIMIT 100'),
  createAccount(name:string,surface:Surface,profileLabel?:string){const id=randomUUID(),t=now();run('INSERT INTO accounts(id,display_name,surface,profile_label,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,name,surface,profileLabel??null,t,t);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));},
@@ -73,6 +92,8 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   version(snap.draft,input.draftVersion);
   const planned=plan(snap),jid=randomUUID(),pid=randomUUID(),t=now(),settings=JSON.parse(String(snap.draft.settings_json));
   run('INSERT INTO context_packets(id,chat_id,instruction_version_id,through_sequence,content,sha256,omitted,created_at) VALUES(?,?,?,?,?,?,?,?)',pid,id,snap.instructionVersionId,snap.throughSequence,planned.content,hash(planned.content),planned.omitted,t);
+  run('UPDATE context_packets SET manifest_json=? WHERE id=?',JSON.stringify(snap.references),pid);
+  for(const ref of snap.references)run('INSERT INTO packet_assets VALUES(?,?,?)',pid,ref.id,ref.sha256);
   run('INSERT INTO jobs(id,chat_id,account_id,account_label,surface,context_packet_id,mode,operation,prompt,settings_json,draft_version,state,idempotency_key,request_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',jid,id,input.accountId,String(snap.account.display_name),String(snap.account.surface),pid,'manual_google',settings.operation??'text',String(snap.draft.text),String(snap.draft.settings_json),input.draftVersion,planned.state,input.idempotencyKey,requestHash,t,t);
   event(jid,null,planned.state,planned.state==='blocked_quota'?'Recorded quota exhausted':'Manual context prepared');
   addMessage(id,'user',String(snap.draft.text),jid,input.accountId,'handoff');
@@ -96,6 +117,36 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   }
   change(job,next,action==='report_failed'?String(content??'User reported failure'):action);
   return jobDetail(id);
+ });},
+ listAssets(projectId:string,before?:string){project(projectId);return all(assetQuery+' WHERE a.project_id=?'+(before?' AND a.created_at<?':'')+' ORDER BY a.created_at DESC,a.id DESC LIMIT 100',...([projectId,...(before?[before]:[])])) as AssetRecord[];},
+ getAsset(projectId:string,id:string){return asset(projectId,id);},
+ getBlob(hash:string){return one('SELECT sha256,bytes,mime FROM asset_blobs WHERE sha256=?',hash) as MediaBlob|undefined;},
+ storageBytes(){return Number(one('SELECT COALESCE(SUM(bytes),0) AS n FROM asset_blobs')?.n);},
+ assetHashes(){return all('SELECT sha256 FROM asset_blobs').map(r=>String(r.sha256));},
+ validateImport,
+ commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string){return tx(()=>{
+  validateImport(projectId,jobId);
+  const job=jobId?jobDetail(jobId).job:undefined;
+  if(job&&kind(blob.mime)!==job.operation)throw new DomainError('WRONG_MEDIA_KIND','File type does not match job operation.');
+  const old=jobId?one(assetQuery+' WHERE a.job_id=?',jobId):one(assetQuery+" WHERE a.project_id=? AND a.sha256=? AND a.role='reference'",projectId,blob.sha256);
+  if(old){if(old.sha256!==blob.sha256)throw new DomainError('IDEMPOTENCY_CONFLICT','This job already has a different result.',409);return old as AssetRecord;}
+  if(job?.state==='succeeded')throw new DomainError('INVALID_TRANSITION','Completed job has no matching media result.');
+  const prior=one('SELECT * FROM asset_blobs WHERE sha256=?',blob.sha256);
+  if(prior&&(prior.bytes!==blob.bytes||prior.mime!==blob.mime))throw new DomainError('STORAGE_CONFLICT','Stored blob metadata mismatch.',409);
+  if(!prior)run('INSERT INTO asset_blobs VALUES(?,?,?,?)',blob.sha256,blob.bytes,blob.mime,now());
+  const aid=randomUUID();
+  run('INSERT INTO assets(id,project_id,sha256,filename,role,job_id,account_id,created_at) VALUES(?,?,?,?,?,?,?,?)',aid,projectId,blob.sha256,filename,jobId?'output':'reference',jobId??null,job?String(job.account_id):null,now());
+  if(job&&jobId){
+   // Existing source CHECK remains unchanged: asset provenance lives in assets and linked job.
+   addMessage(String(job.chat_id),'assistant','Imported media: '+filename+' (asset '+aid+')',jobId,String(job.account_id),'imported_text');
+   change(job,'succeeded','User-imported media signature and hash validated');
+  }
+  return asset(projectId,aid);
+ });},
+ reviewAsset(projectId:string,assetId:string,input:{review?:AssetRecord['review'];note?:string;archived?:boolean}){return tx(()=>{
+  project(projectId,true);const a=asset(projectId,assetId);
+  run('UPDATE assets SET review=?,note=?,archived_at=? WHERE id=?',input.review??a.review,input.note??a.note,input.archived===undefined?a.archived_at:input.archived?now():null,assetId);
+  return asset(projectId,assetId);
  });},
  recoverJobs(){return tx(()=>{
   const pending=all("SELECT * FROM jobs WHERE state='user_submitted'");

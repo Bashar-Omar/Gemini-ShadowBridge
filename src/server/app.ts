@@ -7,7 +7,9 @@ import type {workspace} from '../application/workspace.ts';
 import {DomainError} from '../domain/rules.ts';
 import * as s from '../shared/schemas.ts';
 import {ZodError} from 'zod';
-export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string}){
+import {mediaRoutes} from './media-routes.ts';
+import type {createMediaFiles} from '../infrastructure/media-files.ts';
+export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>}){
  const app=Fastify({logger:false,bodyLimit:128*1024,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
@@ -15,9 +17,11 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
   reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   if(req.headers.host!==host||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
   if(req.url.startsWith('/api/v1/')&&req.url!=='/api/v1/health'&&req.url!=='/api/v1/session'){
-   const supplied=req.headers['x-shadowbridge-session'];
+   const mediaRead=(req.method==='GET'||req.method==='HEAD')&&req.url.startsWith('/api/v1/media/');
+   const cookie=mediaRead&&req.headers['sec-fetch-site']==='same-origin'?req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith('sb_media='))?.slice(9):undefined;
+   const supplied=req.headers['x-shadowbridge-session']??cookie;
    if(typeof supplied!=='string'||!/^[0-9a-f]{64}$/.test(supplied)||!timingSafeEqual(Buffer.from(supplied),Buffer.from(token)))throw new DomainError('UNAUTHORIZED','Local session required.',401);
-   if(req.method!=='GET'&&req.headers.origin!==origin)throw new DomainError('FORBIDDEN','Same-origin mutation required.',403);
+   if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==origin)throw new DomainError('FORBIDDEN','Same-origin mutation required.',403);
   }
  });
  app.setErrorHandler((e,req,reply)=>{
@@ -27,7 +31,8 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  });
  const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
  app.get(p+'/health',()=>wrap({status:'ok'}));
- app.get(p+'/session',()=>wrap({token}));
+ app.get(p+'/session',(_r,reply)=>{reply.header('Set-Cookie','sb_media='+token+'; HttpOnly; SameSite=Strict; Path=/api/v1/media/');return wrap({token});});
+ if(options.media)mediaRoutes(app,service,options.media);
  app.get(p+'/projects',()=>wrap(service.projects()));
  app.post(p+'/projects',r=>{const x=s.projectCreate.parse(r.body);return wrap(service.createProject(x.name,x.instructions));});
  app.patch(p+'/projects/:id',r=>wrap(service.editProject(id(r),s.projectEdit.parse(r.body))));

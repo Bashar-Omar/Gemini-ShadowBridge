@@ -1,3 +1,4 @@
+import type {AssetRecord,MediaBlob,ReferenceSnapshot} from '../domain/media.ts';
 import type {Surface} from '../domain/rules.ts';
 export type Row=Record<string,unknown>;
 export type ProjectEdit={name?:string;archived?:boolean;version:number};
@@ -5,10 +6,10 @@ export type ChatEdit={title?:string;archived?:boolean;version:number};
 export type DraftEdit={text:string;settings:Record<string,unknown>;version:number};
 export type AccountEdit={displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean};
 export type QuotaInput={status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string};
-export type HandoffInput={account:Row;quota:Row|undefined;draft:Row;instructions:string;instructionVersionId:string;history:{role:string;content:string}[];total:number;throughSequence:number};
+export type HandoffInput={account:Row;quota:Row|undefined;draft:Row;instructions:string;instructionVersionId:string;history:{role:string;content:string}[];total:number;throughSequence:number;references:ReferenceSnapshot[]};
 export type JobCreate={accountId:string;draftVersion:number;idempotencyKey:string};
 export type PacketPlan={content:string;omitted:number;state:'prepared'|'blocked_quota'};
-export type JobDetail={job:Row;packet:Row;events:Row[]};
+export type JobDetail={job:Row;packet:Row;events:Row[];assets:AssetRecord[]};
 export interface WorkspaceStore {
  projects():Row[];
  createProject(name:string,content:string):Row;
@@ -31,4 +32,12 @@ export interface WorkspaceStore {
  getJob(id:string):JobDetail;
  actOnJob(id:string,action:import('../domain/jobs.ts').JobAction,content?:string):JobDetail;
  recoverJobs():number;
+ listAssets(projectId:string,before?:string):AssetRecord[];
+ getAsset(projectId:string,assetId:string):AssetRecord;
+ getBlob(hash:string):MediaBlob|undefined;
+ storageBytes():number;
+ assetHashes():string[];
+ validateImport(projectId:string,jobId?:string):void;
+ commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string):AssetRecord;
+ reviewAsset(projectId:string,assetId:string,input:{review?:AssetRecord['review'];note?:string;archived?:boolean}):AssetRecord;
 }

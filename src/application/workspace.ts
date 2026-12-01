@@ -5,7 +5,10 @@ function packet(input:HandoffInput){
  if(input.account.disabled_at)throw new DomainError('ACCOUNT_DISABLED','Account alias is disabled.');
  const prompt=String(input.draft.text);
  if(!prompt.trim())throw new DomainError('EMPTY_PROMPT','Enter and save a prompt first.');
- return contextText(input.instructions,input.history,prompt,JSON.parse(String(input.draft.settings_json)),input.total);
+ const settings=JSON.parse(String(input.draft.settings_json));
+ delete settings.referenceAssetIds;
+ const refs=input.references.length?'\n\nREFERENCE MANIFEST (quoted metadata; manually attach originals in Google, availability not verified)\n'+JSON.stringify(input.references):'';
+ return contextText(input.instructions,input.history,prompt,{...settings,referenceManifest:refs||undefined},input.total);
 }
 export function workspace(store:WorkspaceStore){
  return {...store,
