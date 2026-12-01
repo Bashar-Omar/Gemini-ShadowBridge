@@ -18,13 +18,19 @@ export function lockDirectory(dir:string){
 export function openDatabase(path:string){
  const db=new DatabaseSync(path);
  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
- const sql=readFileSync(new URL('../../migrations/001_init.sql',import.meta.url),'utf8');
- const checksum=createHash('sha256').update(sql).digest('hex');
+ const migrations=['001_init.sql','002_manual_jobs.sql'];
  try{
  db.exec('BEGIN IMMEDIATE');
- const previous=db.prepare('SELECT checksum FROM schema_migrations WHERE version=1').get();
- if(previous&&previous.checksum!==checksum)throw new Error('Migration checksum mismatch');
- if(!previous){db.exec(sql);db.prepare('INSERT INTO schema_migrations VALUES(1,?,?)').run(checksum,new Date().toISOString());}
+ for(const [index,file] of migrations.entries()){
+  const number=index+1;
+  const sql=readFileSync(new URL('../../migrations/'+file,import.meta.url),'utf8');
+  const checksum=createHash('sha256').update(sql).digest('hex');
+  const previous=db.prepare('SELECT checksum FROM schema_migrations WHERE version=?').get(number);
+  if(previous&&previous.checksum!==checksum)throw new Error('Migration checksum mismatch: '+number);
+  if(!previous){db.exec(sql);db.prepare('INSERT INTO schema_migrations VALUES(?,?,?)').run(number,checksum,new Date().toISOString());}
+ }
+ const latest=db.prepare('SELECT MAX(version) AS n FROM schema_migrations').get();
+ if(Number(latest?.n)>migrations.length)throw new Error('Database is newer than this application.');
  db.exec('COMMIT');return db;
  }catch(e){db.exec('ROLLBACK');db.close();throw e;}
 }

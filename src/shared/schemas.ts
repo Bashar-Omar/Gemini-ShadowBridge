@@ -7,10 +7,19 @@ export const projectEdit=z.object({name:name.optional(),archived:z.boolean().opt
 export const chatCreate=z.object({title:name}).strict();
 export const chatEdit=z.object({title:name.optional(),archived:z.boolean().optional(),version}).strict();
 export const instructionEdit=z.object({content:z.string().max(8000),version}).strict();
-export const settings=z.object({operation:z.enum(['text','image','video']).optional(),aspectRatio:z.enum(['1:1','9:16','16:9']).optional(),durationSeconds:z.number().int().min(1).max(60).optional(),resolution:z.string().max(30).optional()}).strict();
+export const settings=z.object({operation:z.enum(['text','image','video']).optional(),aspectRatio:z.enum(['1:1','9:16','16:9']).optional(),durationSeconds:z.number().int().min(1).max(60).optional(),resolution:z.string().max(30).optional(),modelLabel:z.string().max(100).optional()}).strict();
 export const draftEdit=z.object({text:z.string().max(10000),settings,version}).strict();
 export const messageCreate=z.object({role:z.enum(['user','assistant']),content:z.string().trim().min(1).max(10000)}).strict();
 export const accountCreate=z.object({displayName:z.string().trim().min(1).max(80),surface:z.enum(['gemini','flow']),profileLabel:z.string().max(80).optional()}).strict();
 export const accountEdit=z.object({displayName:z.string().trim().min(1).max(80).optional(),profileLabel:z.string().max(80).optional(),confirmed:z.boolean().optional(),disabled:z.boolean().optional()}).strict();
 export const quotaCreate=z.object({status:z.enum(['unknown','available','exhausted']),remaining:z.number().int().nonnegative().optional(),unit:z.string().max(30).optional()}).strict();
 export const prepare=z.object({accountId:id}).strict();
+
+export const jobCreate=z.object({accountId:id,draftVersion:version,idempotencyKey:id}).strict();
+export const jobAction=z.discriminatedUnion('action',[
+ z.object({action:z.literal('mark_submitted'),confirmedIdentity:z.literal(true)}).strict(),
+ z.object({action:z.literal('resume')}).strict(),
+ z.object({action:z.literal('cancel')}).strict(),
+ z.object({action:z.literal('import_text'),content:z.string().trim().min(1).max(10000)}).strict(),
+ z.object({action:z.literal('report_failed'),content:z.string().trim().min(1).max(500)}).strict()
+]);

@@ -5,6 +5,10 @@ export type ChatEdit={title?:string;archived?:boolean;version:number};
 export type DraftEdit={text:string;settings:Record<string,unknown>;version:number};
 export type AccountEdit={displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean};
 export type QuotaInput={status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string};
+export type HandoffInput={account:Row;quota:Row|undefined;draft:Row;instructions:string;instructionVersionId:string;history:{role:string;content:string}[];total:number;throughSequence:number};
+export type JobCreate={accountId:string;draftVersion:number;idempotencyKey:string};
+export type PacketPlan={content:string;omitted:number;state:'prepared'|'blocked_quota'};
+export type JobDetail={job:Row;packet:Row;events:Row[]};
 export interface WorkspaceStore {
  projects():Row[];
  createProject(name:string,content:string):Row;
@@ -21,5 +25,10 @@ export interface WorkspaceStore {
  createAccount(name:string,surface:Surface,profileLabel?:string):Row;
  editAccount(id:string,input:AccountEdit):Row;
  observeQuota(id:string,input:QuotaInput):Row;
- handoffInput(id:string,accountId:string):{account:Row;quota:Row|undefined;draft:Row;instructions:string;history:{role:string;content:string}[];total:number};
+ handoffInput(id:string,accountId:string):HandoffInput;
+ createJob(id:string,input:JobCreate,plan:(snapshot:HandoffInput)=>PacketPlan):JobDetail;
+ listJobs(id:string):Row[];
+ getJob(id:string):JobDetail;
+ actOnJob(id:string,action:import('../domain/jobs.ts').JobAction,content?:string):JobDetail;
+ recoverJobs():number;
 }

@@ -24,6 +24,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run test:smoke
+      - name: Emit bootstrap lockfile for repository review
+        if: runner.os == 'Linux'
+        run: node -e "console.log('SB_LOCK_BEGIN'); console.log(require('node:fs').readFileSync('package-lock.json').toString('base64').match(/.{1,1000}/g).join(String.fromCharCode(10))); console.log('SB_LOCK_END')"
       - name: Upload generated lockfile for review
         if: always()
         uses: actions/upload-artifact@v4

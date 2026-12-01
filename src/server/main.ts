@@ -12,7 +12,8 @@ async function stop(){if(stopping)return;stopping=true;try{await app?.close();}f
 try{
  mkdirSync(join(dir,'db'),{recursive:true,mode:0o700});
  db=openDatabase(join(dir,'db','app.sqlite'));
- app=createApp(workspace(createWorkspaceStore(db)),{port:4317,dist:resolve('dist')});
+ const service=workspace(createWorkspaceStore(db));service.recoverJobs();
+ app=createApp(service,{port:4317,dist:resolve('dist')});
  await app.listen({host:'127.0.0.1',port:4317});
  process.once('SIGINT',()=>{void stop();});process.once('SIGTERM',()=>{void stop();});
  console.log('Gemini ShadowBridge: http://127.0.0.1:4317');
