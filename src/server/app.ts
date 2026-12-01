@@ -1,0 +1,54 @@
+import Fastify from 'fastify';
+import type {FastifyRequest} from 'fastify';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import type {workspace} from '../application/workspace.ts';
+import {DomainError} from '../domain/rules.ts';
+import * as s from '../shared/schemas.ts';
+import {ZodError} from 'zod';
+export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string}){
+ const app=Fastify({logger:false,bodyLimit:128*1024,trustProxy:false});
+ const host='127.0.0.1:'+options.port,origin='http://'+host;
+ const token=randomBytes(32).toString('hex');
+ app.addHook('onRequest',async(req,reply)=>{
+  reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  if(req.headers.host!==host||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
+  if(req.url.startsWith('/api/v1/')&&req.url!=='/api/v1/health'&&req.url!=='/api/v1/session'){
+   const supplied=req.headers['x-shadowbridge-session'];
+   if(typeof supplied!=='string'||supplied.length!==token.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(token)))throw new DomainError('UNAUTHORIZED','Local session required.',401);
+   if(req.method!=='GET'&&req.headers.origin!==origin)throw new DomainError('FORBIDDEN','Same-origin mutation required.',403);
+  }
+ });
+ app.setErrorHandler((e,req,reply)=>{
+ const domain=e instanceof DomainError,validation=e instanceof ZodError;
+ const status=domain?e.status:validation?400:(typeof e.statusCode==='number'&&e.statusCode>=400&&e.statusCode<500?e.statusCode:500);
+ return reply.code(status).send({error:{code:domain?e.code:validation?'VALIDATION_ERROR':status===500?'INTERNAL_ERROR':'REQUEST_ERROR',message:domain?e.message:validation?'Invalid request data.':status===500?'Local operation failed.':'Request rejected.',requestId:req.id,retryable:false}});
+ });
+ const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
+ app.get(p+'/health',()=>wrap({status:'ok'}));
+ app.get(p+'/session',()=>wrap({token}));
+ app.get(p+'/projects',()=>wrap(service.projects()));
+ app.post(p+'/projects',r=>{const x=s.projectCreate.parse(r.body);return wrap(service.createProject(x.name,x.instructions));});
+ app.patch(p+'/projects/:id',r=>wrap(service.editProject(id(r),s.projectEdit.parse(r.body))));
+ app.get(p+'/projects/:id/instructions',r=>wrap(service.instructions(id(r))));
+ app.put(p+'/projects/:id/instructions',r=>{const x=s.instructionEdit.parse(r.body);return wrap(service.saveInstructions(id(r),x.content,x.version));});
+ app.get(p+'/projects/:id/chats',r=>wrap(service.chats(id(r))));
+ app.post(p+'/projects/:id/chats',r=>wrap(service.createChat(id(r),s.chatCreate.parse(r.body).title)));
+ app.patch(p+'/chats/:id',r=>wrap(service.editChat(id(r),s.chatEdit.parse(r.body))));
+ app.get(p+'/chats/:id/thread',r=>wrap(service.thread(id(r))));
+ app.put(p+'/chats/:id/draft',r=>wrap(service.saveDraft(id(r),s.draftEdit.parse(r.body))));
+ app.post(p+'/chats/:id/messages',r=>{const x=s.messageCreate.parse(r.body);return wrap(service.appendMessage(id(r),x.role,x.content));});
+ app.get(p+'/accounts',()=>wrap(service.accounts()));
+ app.post(p+'/accounts',r=>{const x=s.accountCreate.parse(r.body);return wrap(service.createAccount(x.displayName,x.surface,x.profileLabel));});
+ app.patch(p+'/accounts/:id',r=>wrap(service.editAccount(id(r),s.accountEdit.parse(r.body))));
+ app.post(p+'/accounts/:id/quota-observations',r=>wrap(service.observeQuota(id(r),s.quotaCreate.parse(r.body))));
+ app.post(p+'/chats/:id/prepare',r=>wrap(service.prepare(id(r),s.prepare.parse(r.body).accountId)));
+ app.get('/',async(_r,reply)=>reply.type('text/html; charset=utf-8').send(await readFile(join(options.dist,'index.html'))));
+ app.get('/assets/:filename',async(r,reply)=>{
+ const filename=(r.params as {filename:string}).filename;
+ if(!/^[a-zA-Z0-9_.-]+\.(js|css)$/.test(filename)||filename.startsWith('.'))throw new DomainError('NOT_FOUND','Not found.',404);
+ try{return reply.type(filename.endsWith('.js')?'text/javascript':'text/css').send(await readFile(join(options.dist,'assets',filename)));}catch{throw new DomainError('NOT_FOUND','Not found.',404);}
+ });
+ return app;
+}

@@ -1,0 +1,10 @@
+CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE instruction_versions(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),version INTEGER NOT NULL CHECK(version>0),content TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(project_id,version));
+CREATE TABLE chats(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,archived_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE drafts(chat_id TEXT PRIMARY KEY REFERENCES chats(id),text TEXT NOT NULL DEFAULT '',settings_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(settings_json)),version INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
+CREATE TABLE messages(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id),sequence INTEGER NOT NULL CHECK(sequence>0),role TEXT NOT NULL CHECK(role IN ('user','assistant')),content TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(chat_id,sequence));
+CREATE TABLE accounts(id TEXT PRIMARY KEY,display_name TEXT NOT NULL,surface TEXT NOT NULL CHECK(surface IN ('gemini','flow')),profile_label TEXT,confirmation TEXT NOT NULL DEFAULT 'unconfirmed' CHECK(confirmation IN ('unconfirmed','user_confirmed')),disabled_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE TABLE quota_observations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),status TEXT NOT NULL CHECK(status IN ('unknown','available','exhausted')),remaining INTEGER CHECK(remaining>=0),unit TEXT,observed_at TEXT NOT NULL,source TEXT NOT NULL CHECK(source='manual'));
+CREATE INDEX messages_chat ON messages(chat_id,sequence);
+CREATE INDEX chats_project ON chats(project_id,updated_at);
+CREATE INDEX quota_account ON quota_observations(account_id,observed_at);

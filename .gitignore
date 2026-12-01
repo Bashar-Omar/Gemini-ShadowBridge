@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db*
+/data/
+/backups/
+/exports/
+/profiles/
+/logs/
+/test-results/
+/playwright-report/
+*.log
+private/
