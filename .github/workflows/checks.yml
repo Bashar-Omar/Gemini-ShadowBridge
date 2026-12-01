@@ -18,20 +18,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Install (bootstrap until reviewed lockfile exists)
-        run: npm install --ignore-scripts
+          cache: npm
+      - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - run: npm run test:smoke
-      - name: Emit bootstrap lockfile for repository review
-        if: runner.os == 'Linux'
-        run: node -e "console.log('SB_LOCK_BEGIN'); console.log(require('node:fs').readFileSync('package-lock.json').toString('base64').match(/.{1,1000}/g).join(String.fromCharCode(10))); console.log('SB_LOCK_END')"
-      - name: Upload generated lockfile for review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lockfile-${{ matrix.os }}
-          path: package-lock.json
-          if-no-files-found: ignore
+      - run: npm audit --audit-level=high
