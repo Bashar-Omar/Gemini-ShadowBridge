@@ -188,6 +188,13 @@ test('quick return: multi-file references, one active request, reload and explic
  await expect(page.getByLabel('Attach reference')).toBeEnabled();
  await page.getByLabel('Attach reference').setInputFiles([{name:'ref1.png',mimeType:'image/png',buffer:png},{name:'ref2.webm',mimeType:'video/webm',buffer:webm}]);
  await expect(page.getByText('Draft references (2/8)')).toBeVisible();
+ const dropped=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'extra.webp',{type:'image/webp'}));return dt;},Array.from(Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoEAAQAAUAmJaACdLoB+AADsAD+8iJf/LPn8NnHv/5BcsLriMAAAA==','base64')));
+ await page.getByRole('region',{name:'Message composer'}).dispatchEvent('drop',{dataTransfer:dropped});
+ await expect(page.getByText('Draft references (3/8)')).toBeVisible();
+ const pasted=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'duplicate.png',{type:'image/png'}));return dt;},Array.from(png));
+ await page.getByLabel(/Prompt draft/).dispatchEvent('paste',{clipboardData:pasted});
+ await expect(page.getByText('Saved original: ref1.png')).toBeVisible();
+ await expect(page.getByText('Draft references (3/8)')).toBeVisible();
  await page.getByLabel(/Prompt draft/).fill('Quick scene with product');
  await page.getByLabel('Operation').selectOption('video');
  await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
@@ -201,7 +208,8 @@ test('quick return: multi-file references, one active request, reload and explic
  await page.getByRole('button',{name:'Quick scene',exact:true}).click();
  await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
  await page.getByRole('checkbox',{name:/I submitted this request myself/}).check();
- await page.getByLabel('Import job result').setInputFiles({name:'quick.webm',mimeType:'video/webm',buffer:webm});
+ const result=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'quick.webm',{type:'video/webm'}));return dt;},Array.from(webm));
+ await page.locator('.result-drop').dispatchEvent('drop',{dataTransfer:result});
  await expect(page.getByRole('heading',{name:'Imported result · quick.webm'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'video · succeeded'})).toBeVisible();
  await page.getByRole('button',{name:'Start next prompt'}).click();

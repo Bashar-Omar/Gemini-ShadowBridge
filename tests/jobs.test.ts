@@ -74,5 +74,7 @@ test('quick return cannot complete a disabled, blocked, or direct API job',()=>{
   const draft=w.saveDraft(id,{text:'Video',settings:{operation:'video'},version:1});
   const api=String(w.prepareApiJob(id,{draftVersion:Number(draft.version),idempotencyKey:randomUUID()}).job.id);
   assert.throws(()=>w.actOnJob(api,'import_text','Answer',true),/developer API/);
+  const apiAccount=String(w.getJob(api).job.account_id);
+  assert.throws(()=>w.prepareJob(id,{accountId:apiAccount,draftVersion:Number(draft.version),idempotencyKey:randomUUID(),reuseActive:true}),/developer API mode/);
  }finally{db.close();}
 });

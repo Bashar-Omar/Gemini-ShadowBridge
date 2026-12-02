@@ -16,6 +16,8 @@ type Draft={text:string;settings_json:string;version:number};
 type Thread={messages:{id:string;role:string;content:string;source:string;job_id:string|null;account_id:string|null;media_asset_id:string|null}[];draft:Draft};
 type Instructions={content:string;version:number};
 
+function canonicalSettings(value:Settings){return JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))));}
+
 function App(){
  const [projects,setProjects]=useState<Project[]>([]),[chats,setChats]=useState<Chat[]>([]),[accounts,setAccounts]=useState<Account[]>([]);
  const [projectId,setProjectId]=useState(''),[chatId,setChatId]=useState(''),[accountId,setAccountId]=useState('');
@@ -35,13 +37,13 @@ function App(){
  const project=projects.find(x=>x.id===projectId),chat=chats.find(x=>x.id===chatId);
  const locked=!!(project?.archived_at||chat?.archived_at);
  const instructionsDirty=!!instructions&&instructions.content!==savedInstructions;
- const dirty=!!thread&&(thread.draft.text!==text||thread.draft.settings_json!==JSON.stringify(settings));
+ const dirty=!!thread&&(thread.draft.text!==text||canonicalSettings(JSON.parse(thread.draft.settings_json))!==canonicalSettings(settings));
  async function action(fn:()=>Promise<void>){if(actionLock.current)return false;actionLock.current=true;setBusy(true);setError('');setNotice('');try{await fn();return true;}catch(e){setError(e instanceof Error?e.message:'Operation failed.');return false;}finally{actionLock.current=false;setBusy(false);}}
  async function refreshProjects(){setProjects(await api<Project[]>('/projects'));}
  async function refreshAccounts(){const items=await api<Account[]>('/accounts');setAccounts(items);setAccountId(old=>items.some(a=>a.id===old&&!a.disabled_at)?old:items.filter(a=>!a.disabled_at).length===1?items.find(a=>!a.disabled_at)!.id:'');}
  async function selectProject(id:string){if(id===projectId)return;if((dirty||instructionsDirty||reply.trim())&&!window.confirm('Discard unsaved changes?'))return;setReply('');setProjectId(id);setChatId('');setThread(null);setText('');setSettings({});setDetail(null);setChats([]);setJobs([]);setAssets([]);setMoreAssets(false);setInstructions(null);requestKey.current=null;const [cs,ins,media]=await Promise.all([api<Chat[]>('/projects/'+id+'/chats'),api<Instructions>('/projects/'+id+'/instructions'),api<Asset[]>('/projects/'+id+'/assets')]);setAssets(media);setMoreAssets(media.length===100);setChats(cs);setInstructions(ins);setSavedInstructions(ins.content);}
  async function selectChat(id:string){if(id===chatId)return;if((dirty||reply.trim())&&!window.confirm('Discard unsaved changes?'))return;setReply('');const [t,nextJobs]=await Promise.all([api<Thread>('/chats/'+id+'/thread'),api<Job[]>('/chats/'+id+'/jobs')]);setChatId(id);setJobs(nextJobs);requestKey.current=null;setThread(t);setText(t.draft.text);setSettings(JSON.parse(t.draft.settings_json));const unfinished=nextJobs.find(j=>['prepared','blocked_quota','user_submitted','needs_reconciliation'].includes(j.state));setDetail(unfinished?await api<JobDetail>('/jobs/'+unfinished.id):null);}
- async function saveDraft(){if(!thread)throw new Error('Select a chat.');if(!dirty)return thread.draft;const d=await api<Draft>('/chats/'+chatId+'/draft','PUT',{text,settings,version:thread.draft.version});setThread({...thread,draft:d});return d;}
+ async function saveDraft(){if(!thread)throw new Error('Select a chat.');if(!dirty)return thread.draft;const d=await api<Draft>('/chats/'+chatId+'/draft','PUT',{text,settings,version:thread.draft.version});setThread({...thread,draft:d});setSettings(JSON.parse(d.settings_json));return d;}
  async function refreshJobs(id=chatId){if(!id)return;setJobs(await api<Job[]>('/chats/'+id+'/jobs'));}
  async function refreshAssets(){const page=await api<Asset[]>('/projects/'+projectId+'/assets');setAssets(page);setMoreAssets(page.length===100);}
  async function loadMoreAssets(){const last=assets.at(-1);if(!last)return;const next=await api<Asset[]>('/projects/'+projectId+'/assets?before='+last.id);setAssets(a=>[...a,...next.filter(x=>!a.some(y=>y.id===x.id))]);setMoreAssets(next.length===100);}
@@ -49,6 +51,7 @@ function App(){
   if(!projectId)throw new Error('Select a project.');
   const asset=await uploadAsset<Asset>(projectId,file,jobId,confirmedIdentity);
   await refreshAssets();
+  if(attach&&asset.archived_at)throw new Error('This file already exists as an archived reference. Restore it in Media first.');
   if(attach)setSettings(s=>({...s,referenceAssetIds:[...new Set([...(s.referenceAssetIds??[]),asset.id])].slice(0,8)}));
   if(jobId){setDetail(await api<JobDetail>('/jobs/'+jobId));await refreshJobs();setThread(await api<Thread>('/chats/'+chatId+'/thread'));}
   setNotice('Saved original: '+asset.filename);

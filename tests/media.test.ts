@@ -136,3 +136,22 @@ test('attested result import stays prepared after invalid bytes and atomically c
   assert.equal(x.w.thread(x.c).messages.length,2);
  }finally{x.cleanup();}
 });
+
+test('HTTP quick result confirmation is strict, scoped and never silently confirms an ordinary upload',async()=>{
+ const x=await setup(),app=createApp(x.w,{port:4317,dist:'dist',media:x.media});
+ const host='127.0.0.1:4317',origin='http://'+host;
+ try{
+  const token=(await app.inject({url:'/api/v1/session',headers:{host}})).json().data.token;
+  const headers={host,origin,'x-shadowbridge-session':token,'content-type':'application/octet-stream'};
+  const j=x.job('video'),url='/api/v1/projects/'+x.p+'/assets?filename=clip.mp4&jobId='+j;
+  const upload=(path:string,payload:Buffer=mp4)=>app.inject({method:'POST',url:path,headers,payload});
+  assert.equal((await upload(url)).statusCode,422);
+  assert.equal((await upload(url+'&confirmedIdentity=false')).statusCode,400);
+  assert.equal((await upload('/api/v1/projects/'+x.p+'/assets?filename=clip.mp4&confirmedIdentity=true')).statusCode,400);
+  assert.equal((await upload(url+'&confirmedIdentity=true',png)).statusCode,422);
+  assert.equal(x.w.getJob(j).job.state,'prepared');
+  const done=await upload(url+'&confirmedIdentity=true');
+  assert.equal(done.statusCode,200,done.body);assert.equal(x.w.getJob(j).job.state,'succeeded');
+  assert.equal(x.w.thread(x.c).messages.length,2);
+ }finally{await app.close();x.cleanup();}
+});
