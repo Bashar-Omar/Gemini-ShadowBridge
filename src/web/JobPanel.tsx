@@ -30,16 +30,11 @@ export function JobPanel({jobs,detail,busy,locked,accountDisabled,onSelect,onAct
     <button disabled={busy||locked} onClick={()=>{const content=window.prompt('Describe the observed provider failure (not an assumed outcome).');if(content?.trim())onAction({action:'report_failed',content});}}>Record observed failure</button>
    </div>}
    {ar&&<div className="api-box"><h3>Official Gemini Developer API</h3><p>{ar.model} · {seconds}s · {settings.aspectRatio??'9:16'} · {resolution}</p><p className="muted">Estimated video output cost: ${estimate} USD (not a cap; input and other charges may apply). Google AI Plus credits are not used. Google stores the interaction for recovery; selected references and context are sent to Google.</p>{ar.error_code&&<p role="alert" className="error">{ar.error_code} · Check the Google API project before creating another paid request.</p>}
-   {ar.status==='ready'&&<button className="primary" disabled={busy||locked||!apiConfigured} onClick={()=>{if(window.confirm('Send this paid Developer API request and the selected context/images to Google? Estimated video output (asset=><div key={asset.id}><h4>{ar?'API result':'Imported result'} · {asset.filename}</h4><MediaPreview asset={asset}/></div>)}
-   <details><summary>State history ({detail.events.length})</summary>{detail.events.map(e=><p key={e.id} className="muted">{e.to_state.replaceAll('_',' ')} · {e.reason}<br/><small>{e.created_at}</small></p>)}</details>
-  </div>}
- </section>;
-}
-+estimate+' USD; final cost may vary.'))onApiExecute('start');}}>Generate video (paid API)</button>}
+   {ar.status==='ready'&&<button className="primary" disabled={busy||locked||!apiConfigured} onClick={()=>{if(window.confirm('Send this paid Developer API request and the selected context/images to Google? Estimated video output '+estimate+' USD; final cost may vary.'))onApiExecute('start');}}>Generate video (paid API)</button>}
    {ar.interaction_id&&['unknown','pending'].includes(ar.status)&&<button disabled={busy||locked||!apiConfigured} onClick={()=>onApiExecute('check')}>Check existing interaction (no new generation)</button>}
    {ar.status==='dispatching'&&<p className="muted">Dispatch recorded. Do not resend. Refresh job history after the request returns.</p>}{ar.status==='unknown'&&!ar.interaction_id&&<p className="error">No interaction ID was recorded. The outcome and charges are unknown. Do not retry blindly; check your Google API project.</p>}
    {ar.interaction_id&&<p className="muted hash">Interaction: {ar.interaction_id}</p>}</div>}
-   {detail.assets.map(asset=><div key={asset.id}><h4>Imported result · {asset.filename}</h4><MediaPreview asset={asset}/></div>)}
+   {detail.assets.map(asset=><div key={asset.id}><h4>{ar?'API result':'Imported result'} · {asset.filename}</h4><MediaPreview asset={asset}/></div>)}
    <details><summary>State history ({detail.events.length})</summary>{detail.events.map(e=><p key={e.id} className="muted">{e.to_state.replaceAll('_',' ')} · {e.reason}<br/><small>{e.created_at}</small></p>)}</details>
   </div>}
  </section>;
