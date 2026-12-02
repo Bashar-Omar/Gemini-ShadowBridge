@@ -91,6 +91,8 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  app.post(p+'/projects/:id/chats',r=>wrap(service.createChat(id(r),s.chatCreate.parse(r.body).title)));
  app.patch(p+'/chats/:id',r=>wrap(service.editChat(id(r),s.chatEdit.parse(r.body))));
  app.get(p+'/chats/:id/thread',r=>wrap(service.thread(id(r))));
+ app.get(p+'/chats/:id/messages',r=>wrap(service.olderMessages(id(r),s.olderMessages.parse(r.query).before)));
+ app.get(p+'/chats/:id/continuity',r=>wrap(service.continuity(id(r))));
  app.put(p+'/chats/:id/draft',r=>wrap(service.saveDraft(id(r),s.draftEdit.parse(r.body))));
  app.post(p+'/chats/:id/messages',r=>{const x=s.messageCreate.parse(r.body);return wrap(service.appendMessage(id(r),x.role,x.content));});
  app.get(p+'/accounts',()=>wrap(service.accounts()));

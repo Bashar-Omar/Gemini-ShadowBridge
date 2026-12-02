@@ -9,7 +9,7 @@ import type {Surface} from '../domain/rules.ts';
 const now=()=>new Date().toISOString();
 import {nextJobState} from '../domain/jobs.ts';
 import type {JobState,JobAction} from '../domain/jobs.ts';
-import type {Row,WorkspaceStore,HandoffInput,JobCreate,PacketPlan} from '../application/ports.ts';
+import type {Row,WorkspaceStore,HandoffInput,ConversationContext,JobCreate,PacketPlan} from '../application/ports.ts';
 export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  const all=(sql:string,...args:SQLInputValue[])=>db.prepare(sql).all(...args) as Row[];
  const one=(sql:string,...args:SQLInputValue[])=>db.prepare(sql).get(...args) as Row|undefined;
@@ -52,13 +52,19 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   const attested=source==='manual'&&allowAttestedSubmission(job,confirmedIdentity);
   if(job.operation==='text'||(!attested&&!['user_submitted','needs_reconciliation','succeeded'].includes(String(job.state))))throw new DomainError('INVALID_TRANSITION','Only submitted or reconciling media jobs accept media.');
  }
- function snapshot(id:string,accountId:string):HandoffInput{
-  const c=chat(id,true),a=account(accountId);
+ function conversationContext(id:string,active=false):ConversationContext{
+  const c=chat(id,active);
   const draft=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));
   const stats=requireRow(one('SELECT COUNT(*) AS n,COALESCE(MAX(sequence),0) AS seq FROM messages WHERE chat_id=?',id));
   const history=all('SELECT role,content FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 12',id).reverse().map(m=>({role:String(m.role),content:String(m.content)}));
   const ins=requireRow(instructions(String(c.project_id)));
-  return {account:a,quota:quota(accountId),draft,instructions:String(ins.content),instructionVersionId:String(ins.id),history,total:Number(stats.n),throughSequence:Number(stats.seq),references:references(String(c.project_id),JSON.parse(String(draft.settings_json)))};
+  return {draft,instructions:String(ins.content),instructionVersionId:String(ins.id),history,total:Number(stats.n),throughSequence:Number(stats.seq),references:references(String(c.project_id),JSON.parse(String(draft.settings_json)))};
+ }
+ function snapshot(id:string,accountId:string):HandoffInput{return {...conversationContext(id,true),account:account(accountId),quota:quota(accountId)};}
+ function messagePage(id:string,before?:number){
+  chat(id);
+  const rows=all("SELECT m.*,(SELECT a.id FROM assets a WHERE a.job_id=m.job_id AND m.role='assistant') AS media_asset_id FROM messages m WHERE m.chat_id=?"+(before===undefined?'':' AND m.sequence<?')+' ORDER BY m.sequence DESC LIMIT 101',id,...(before===undefined?[]:[before]));
+  return {messages:rows.slice(0,100).reverse(),hasOlder:rows.length>100};
  }
  function event(id:string,from:string|null,to:string,reason:string){run('INSERT INTO job_events VALUES(?,?,?,?,?,?)',randomUUID(),id,from,to,reason,now());}
  function change(job:Row,next:JobState,reason:string){run('UPDATE jobs SET state=?,updated_at=? WHERE id=?',next,now(),String(job.id));event(String(job.id),String(job.state),next,reason);}
@@ -81,7 +87,9 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  chats(id:string){project(id);return all('SELECT * FROM chats WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT 100',id);},
  createChat(id:string,title:string){return tx(()=>{project(id,true);const cid=randomUUID(),t=now();run('INSERT INTO chats(id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?)',cid,id,title,t,t);run('INSERT INTO drafts(chat_id,updated_at) VALUES(?,?)',cid,t);return chat(cid);});},
  editChat(id:string,input:{title?:string;archived?:boolean;version:number}){return tx(()=>{const c=chat(id);project(String(c.project_id),true);version(c,input.version);const archived=input.archived===undefined?c.archived_at:input.archived?now():null;run('UPDATE chats SET title=?,archived_at=?,updated_at=?,version=version+1 WHERE id=?',input.title??String(c.title),archived as string|null,now(),id);return chat(id);});},
- thread(id:string){chat(id);return {messages:all("SELECT m.*,(SELECT a.id FROM assets a WHERE a.job_id=m.job_id AND m.role='assistant') AS media_asset_id FROM messages m WHERE m.chat_id=? ORDER BY m.sequence DESC LIMIT 100",id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
+ thread(id:string){return {...messagePage(id),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
+ olderMessages(id:string,before:number){if(!Number.isSafeInteger(before)||before<1)throw new DomainError('INVALID_CURSOR','Invalid message cursor.',400);return messagePage(id,before);},
+ conversationContext(id:string){return tx(()=>conversationContext(id));},
  saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{const c=chat(id,true);references(String(c.project_id),input.settings);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
  appendMessage(id:string,role:'user'|'assistant',content:string){return tx(()=>{chat(id,true);return addMessage(id,role,content);});},
  accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a WHERE a.api_only=0 ORDER BY a.created_at,a.id LIMIT 100'),

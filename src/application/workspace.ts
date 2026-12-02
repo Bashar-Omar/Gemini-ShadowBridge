@@ -13,6 +13,13 @@ function packet(input:HandoffInput){
 }
 export function workspace(store:WorkspaceStore){
  return {...store,
+ continuity(id:string){
+  const input=store.conversationContext(id),settings=JSON.parse(String(input.draft.settings_json));
+  delete settings.referenceAssetIds;
+  const refs=input.references.length?'\n\nREFERENCE MANIFEST (local metadata only; originals are not embedded)\n'+JSON.stringify(input.references):'';
+  const result=contextText(input.instructions,input.history,String(input.draft.text)||'(No next task saved yet.)',settings,input.total,refs);
+  return {...result,throughSequence:input.throughSequence,draftVersion:input.draft.version,referenceCount:input.references.length};
+ },
  prepare(id:string,accountId:string){
   const input=store.handoffInput(id,accountId);
   if(input.account.api_only)throw new DomainError('API_WORKFLOW','Use developer API mode.');
