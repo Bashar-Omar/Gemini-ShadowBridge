@@ -184,7 +184,13 @@ test('one-click direct chat: no modal, inline result, automatic GET recovery, em
  await page.goto('/');
  const before=apiCalls,priorChecks=checks;
  const dialogs:string[]=[];page.on('dialog',async d=>{dialogs.push(d.message());await d.dismiss();});
- await page.getByRole('button',{name:'Start a new chat'}).click();
+ await page.locator('summary').filter({hasText:'New project'}).click();
+ await page.getByLabel('New project').fill('One click project');
+ await page.getByRole('button',{name:'Add',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'One click project',exact:true})).toBeVisible();
+ await page.getByLabel('Chat title').fill('One click chat');
+ await page.getByRole('button',{name:'Add chat',exact:true}).click();
+ await expect(page.getByLabel(/Prompt draft/)).toBeEnabled();
  await page.getByLabel('Execution mode').selectOption('api');
  await page.getByLabel(/Prompt draft/).fill('One click pending test');
  await page.getByLabel(/Prompt draft/).press('Enter');
@@ -200,6 +206,11 @@ test('one-click direct chat: no modal, inline result, automatic GET recovery, em
  expect(apiCalls).toBe(before+2);expect(dialogs).toEqual([]);
  await expect(page.getByText('Request history & advanced tools',{exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Requests & results'})).not.toBeVisible();
+ await page.reload();
+ await page.getByRole('button',{name:'One click project',exact:true}).click();
+ await page.getByRole('button',{name:'One click chat',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Chat history'}).locator('img')).toBeVisible();
+ expect(apiCalls).toBe(before+2);
 });
 
 test('chat-first onboarding: start without project setup, optional local API key and mobile navigation',async({page})=>{
