@@ -15,7 +15,7 @@ export const accountEdit=z.object({displayName:z.string().trim().min(1).max(80).
 export const quotaCreate=z.object({status:z.enum(['unknown','available','exhausted']),remaining:z.number().int().nonnegative().optional(),unit:z.string().max(30).optional()}).strict();
 export const prepare=z.object({accountId:id}).strict();
 
-export const jobCreate=z.object({accountId:id,draftVersion:version,idempotencyKey:id}).strict();
+export const jobCreate=z.object({accountId:id,draftVersion:version,idempotencyKey:id,reuseActive:z.literal(true).optional()}).strict();
 export const jobAction=z.discriminatedUnion('action',[
  z.object({action:z.literal('mark_submitted'),confirmedIdentity:z.literal(true)}).strict(),
  z.object({action:z.literal('resume')}).strict(),

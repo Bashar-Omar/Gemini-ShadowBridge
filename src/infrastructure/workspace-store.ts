@@ -104,6 +104,10 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   }
   const snap=snapshot(id,input.accountId);
   version(snap.draft,input.draftVersion);
+  if(input.reuseActive){
+   const active=one("SELECT id FROM jobs WHERE chat_id=? AND account_id=? AND draft_version=? AND state IN ('prepared','blocked_quota','user_submitted','needs_reconciliation') ORDER BY rowid DESC LIMIT 1",id,input.accountId,input.draftVersion);
+   if(active)return jobDetail(String(active.id));
+  }
   const planned=plan(snap),jid=randomUUID(),pid=randomUUID(),t=now(),settings=JSON.parse(String(snap.draft.settings_json));
   run('INSERT INTO context_packets(id,chat_id,instruction_version_id,through_sequence,content,sha256,omitted,created_at) VALUES(?,?,?,?,?,?,?,?)',pid,id,snap.instructionVersionId,snap.throughSequence,planned.content,hash(planned.content),planned.omitted,t);
   run('UPDATE context_packets SET manifest_json=? WHERE id=?',JSON.stringify(snap.references),pid);

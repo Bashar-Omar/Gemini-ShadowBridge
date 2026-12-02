@@ -45,3 +45,34 @@ test('a text note cannot complete a media job',()=>{
  assert.equal(w.getJob(jid).job.state,'user_submitted');
  }finally{db.close();}
 });
+
+test('explicit quick return records actual text submission and result atomically; repeated prepare reuses active request',()=>{
+ const {db,w,id,accountId,request}=setup();try{
+  const first=w.prepareJob(id,{...request,reuseActive:true}),jid=String(first.job.id);
+  assert.equal(w.prepareJob(id,{...request,idempotencyKey:randomUUID(),reuseActive:true}).job.id,jid);
+  assert.equal(w.thread(id).messages.length,1);
+  assert.throws(()=>w.actOnJob(jid,'import_text','Actual answer'),/not available/);
+  assert.throws(()=>w.actOnJob(jid,'import_text',' ',true),/required/);
+  assert.equal(w.getJob(jid).job.state,'prepared');
+  const done=w.actOnJob(jid,'import_text','Actual answer',true);
+  assert.equal(done.job.state,'succeeded');
+  assert.deepEqual(done.events.map(e=>e.to_state),['prepared','user_submitted','succeeded']);
+  assert.equal(w.actOnJob(jid,'import_text','Actual answer',true).job.id,jid);
+  assert.equal(w.thread(id).messages.length,2);
+  assert.equal(w.thread(id).messages.at(-1)?.account_id,accountId);
+  assert.notEqual(w.prepareJob(id,{...request,idempotencyKey:randomUUID(),reuseActive:true}).job.id,jid);
+ }finally{db.close();}
+});
+test('quick return cannot complete a disabled, blocked, or direct API job',()=>{
+ const {db,w,id,accountId,request}=setup();try{
+  const jid=String(w.prepareJob(id,request).job.id);
+  w.editAccount(accountId,{disabled:true});
+  assert.throws(()=>w.actOnJob(jid,'import_text','Answer',true),/Enable the original/);
+  w.editAccount(accountId,{disabled:false});w.observeQuota(accountId,{status:'exhausted'});
+  assert.throws(()=>w.actOnJob(jid,'import_text','Answer',true),/not available/);
+  assert.equal(w.getJob(jid).job.state,'blocked_quota');
+  const draft=w.saveDraft(id,{text:'Video',settings:{operation:'video'},version:1});
+  const api=String(w.prepareApiJob(id,{draftVersion:Number(draft.version),idempotencyKey:randomUUID()}).job.id);
+  assert.throws(()=>w.actOnJob(api,'import_text','Answer',true),/developer API/);
+ }finally{db.close();}
+});

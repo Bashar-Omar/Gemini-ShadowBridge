@@ -8,7 +8,7 @@ export type DraftEdit={text:string;settings:Record<string,unknown>;version:numbe
 export type AccountEdit={displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean};
 export type QuotaInput={status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string};
 export type HandoffInput={account:Row;quota:Row|undefined;draft:Row;instructions:string;instructionVersionId:string;history:{role:string;content:string}[];total:number;throughSequence:number;references:ReferenceSnapshot[]};
-export type JobCreate={accountId:string;draftVersion:number;idempotencyKey:string};
+export type JobCreate={accountId:string;draftVersion:number;idempotencyKey:string;reuseActive?:true};
 export type PacketPlan={content:string;omitted:number;state:'prepared'|'blocked_quota'};
 export type JobDetail={job:Row;packet:Row;events:Row[];assets:AssetRecord[];apiRun:ApiRunPublic|null};
 export interface WorkspaceStore {

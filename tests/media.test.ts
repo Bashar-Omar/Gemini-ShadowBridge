@@ -119,3 +119,20 @@ test('all five supported signatures accept actual synthetic fixtures and preserv
   assert.equal(x.w.listAssets(x.p).length,5);
  }finally{x.cleanup();}
 });
+
+test('attested result import stays prepared after invalid bytes and atomically completes with correct media',async()=>{
+ const x=await setup();try{
+  const j=x.job('video');
+  await assert.rejects(x.media.import(x.p,'bad.mp4',stream(Buffer.from('bad')),j,'manual',true));
+  await assert.rejects(x.media.import(x.p,'wrong.png',stream(png),j,'manual',true),/type does not match/);
+  await assert.rejects(x.media.import(x.q,'other.mp4',stream(mp4),j,'manual',true),/not found/i);
+  assert.equal(x.w.getJob(j).job.state,'prepared');assert.equal(x.w.getJob(j).events.length,1);
+  assert.equal(x.w.listAssets(x.p).length,0);
+  const a=await x.media.import(x.p,'video.mp4',stream(mp4),j,'manual',true);
+  const done=x.w.getJob(j);assert.equal(done.job.state,'succeeded');
+  assert.deepEqual(done.events.map(e=>e.to_state),['prepared','user_submitted','succeeded']);
+  assert.equal(a.account_id,x.a);
+  assert.equal((await x.media.import(x.p,'again.mp4',stream(mp4),j,'manual',true)).id,a.id);
+  assert.equal(x.w.thread(x.c).messages.length,2);
+ }finally{x.cleanup();}
+});

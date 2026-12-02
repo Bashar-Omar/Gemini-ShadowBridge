@@ -176,3 +176,34 @@ test('chat-first onboarding: start without project setup, optional local API key
  await expect(page.getByLabel(/Prompt draft/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Personal workspace',exact:true})).toHaveCount(1);
 });
+
+test('quick return: multi-file references, one active request, reload and explicit result confirmation',async({page})=>{
+ await page.goto('/');
+ await page.locator('summary').filter({hasText:'New project'}).click();
+ await page.getByLabel('New project').fill('Quick return');
+ await page.getByRole('button',{name:'Add',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Quick return',exact:true})).toBeVisible();
+ await page.getByLabel('Chat title').fill('Quick scene');
+ await page.getByRole('button',{name:'Add chat',exact:true}).click();
+ await expect(page.getByLabel('Attach reference')).toBeEnabled();
+ await page.getByLabel('Attach reference').setInputFiles([{name:'ref1.png',mimeType:'image/png',buffer:png},{name:'ref2.webm',mimeType:'video/webm',buffer:webm}]);
+ await expect(page.getByText('Draft references (2/8)')).toBeVisible();
+ await page.getByLabel(/Prompt draft/).fill('Quick scene with product');
+ await page.getByLabel('Operation').selectOption('video');
+ await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
+ await page.getByRole('button',{name:'Prepare for Google'}).click();
+ await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
+ await expect(page.getByLabel('Import job result')).toBeDisabled();
+ await page.getByRole('button',{name:'Prepare for Google'}).click();
+ await expect(page.getByText('Previous requests (1)')).toBeVisible();
+ await page.reload();
+ await page.getByRole('button',{name:'Quick return',exact:true}).click();
+ await page.getByRole('button',{name:'Quick scene',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
+ await page.getByRole('checkbox',{name:/I submitted this request myself/}).check();
+ await page.getByLabel('Import job result').setInputFiles({name:'quick.webm',mimeType:'video/webm',buffer:webm});
+ await expect(page.getByRole('heading',{name:'Imported result · quick.webm'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'video · succeeded'})).toBeVisible();
+ await page.getByRole('button',{name:'Start next prompt'}).click();
+ await expect(page.getByLabel(/Prompt draft/)).toHaveValue('');
+});

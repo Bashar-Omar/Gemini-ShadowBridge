@@ -63,7 +63,7 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  });
  app.post(p+'/chats/:id/api-jobs',r=>{
   if(!omni)throw new DomainError('API_NOT_CONFIGURED','Open Settings and configure a Developer API connection first.',503);
-  const x=z.object({draftVersion:z.number().int().nonnegative(),idempotencyKey:s.id}).strict().parse(r.body);
+  const x=z.object({draftVersion:z.number().int().nonnegative(),idempotencyKey:s.id,reuseActive:z.literal(true).optional()}).strict().parse(r.body);
   return wrap(service.prepareApiJob(id(r),x));
  });
  app.post(p+'/jobs/:id/api-execute',async r=>{
