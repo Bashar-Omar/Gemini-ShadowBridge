@@ -1,0 +1,12 @@
+# Round 3 — direct Gemini video MVP
+Date: 2026-12-02. Branch: feat/mvp-local-workspace; draft PR #1. No merge/deploy.
+## Priority change
+Owner has ~5 hours total for development and explicitly deferred backup/export/restore and other nonessential polish. The goal this round is a real generation path, not extra background infrastructure.
+## Implemented
+Existing S0–S3 and manual Google workflow retained. Added additive migration 004, direct video preparation/immutable context, dedicated developer API alias separate from consumer aliases, official Omni 1.2 Flash REST adapter, per-job billing acknowledgement, bounded verified image references, durable dispatch/interaction ID, explicit status/GET reconciliation, validated MP4 import/preview/download with provenance. Only a configured local GEMINI_API_KEY enables direct video; separate paid project required; no provider access verified. No consumer login, automatic quota routing or retries. No new dependencies.
+## Evidence and release gates
+Round 2 tested head 50c34b6c9ccec45283d5879673a253cf5779cc3e, successful Windows/Linux run 46776093797. Round 3 backend commit 0f66468832580eb619180db21e655d6af6d4b1cc passed prior test gates (46779456991 and 46779465261). UI/test commit 6714b478495c8a9656a438dc10e01c6f88944f21 had JSX parse failure; fixed a7da645a324f9df85c7d868472cd40138fa782ae. Current checks include mocked REST/real media and browser consent workflow, not actual provider generation. Consult exact PR head CI before use. G4 supplied file is a copy of prior response, not new CMD output; owner Round 2 upgrade is not confirmed.
+## Immediate next
+1. Owner update existing checkout (stop and make offline safety copy before migration, no reset), configure authorized developer API key locally only if willing to use separate API billing. Run one non-sensitive 3s/360p clip and report actual success or sanitized error code, not key. No API key sent to agent.
+2. If API path not affordable, use manual Google/Flow subscription handoff already present. Consumer subscriptions are not interchangeable with developer API credits. Original automatic account quota failover remains outside scope.
+3. Fix only live smoke blockers, then add direct text/image and provider capability discovery as needed. Consider UI usability and permitted provider options. Defer full backup/export/restore, polish, multi-result, general pagination and external hosting until core operational.

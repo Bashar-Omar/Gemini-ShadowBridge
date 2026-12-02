@@ -14,7 +14,7 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
   // Persist ID before attempting result import; read-only reconciliation can recover an interrupted local save.
   store.updateApi(jobId,{status:'pending',interactionId:reply.id});
   if(['failed','cancelled','canceled'].includes(reply.status)){store.updateApi(jobId,{status:'failed',errorCode:'PROVIDER_'+reply.status.toUpperCase()});return;}
-  if(reply.status!=='completed')return;
+  if(reply.status!=='completed'){if(!reply.id&&!store.getJob(jobId).apiRun?.interaction_id)throw new Error('No recoverable interaction ID');return;}
   const output=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[]).find(c=>c.type==='video'&&c.mime_type==='video/mp4'&&typeof c.data==='string');
   if(!output?.data||output.data.length>88*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(output.data))throw new Error('Missing or invalid inline MP4');
   const bytes=Buffer.from(output.data,'base64');

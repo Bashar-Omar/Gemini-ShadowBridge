@@ -7,13 +7,20 @@ import {createWorkspaceStore} from '../../src/infrastructure/workspace-store.ts'
 import {workspace} from '../../src/application/workspace.ts';
 import {createMediaFiles} from '../../src/infrastructure/media-files.ts';
 import {createApp} from '../../src/server/app.ts';
-import {png,webm} from '../fixtures/media.ts';
+import {executeOmni} from '../../src/application/execute-omni.ts';
+import {png,webm,mp4} from '../fixtures/media.ts';
+let apiCalls=0;
 let dir:string,db:ReturnType<typeof openDatabase>,app:ReturnType<typeof createApp>;
 test.beforeAll(async()=>{
  dir=mkdtempSync(join(tmpdir(),'sb-browser-'));
  db=openDatabase(join(dir,'test.sqlite'));const service=workspace(createWorkspaceStore(db));
  const media=await createMediaFiles(join(dir,'media'),service);
- app=createApp(service,{port:4318,dist:resolve('dist'),media});
+ const omni=executeOmni(service,media,'synthetic-ci-key',async(input,init)=>{
+  apiCalls++;expect(String(input)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');expect(init?.method).toBe('POST');
+  const body=JSON.parse(String(init?.body));expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
+  return new Response(JSON.stringify({id:'v1_browser_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]}),{status:200,headers:{'Content-Type':'application/json'}});
+ });
+ app=createApp(service,{port:4318,dist:resolve('dist'),media,omni});
  await app.listen({host:'127.0.0.1',port:4318});
 });
 test.afterAll(async()=>{try{await app?.close();}finally{db?.close();if(dir)rmSync(dir,{recursive:true,force:true});}});
@@ -73,5 +80,46 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
   await page.setViewportSize({width,height:900});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  }
+ expect(errors).toEqual([]);
+});
+
+test('real browser: direct API video preparation, explicit billing confirmation, persisted fixture result and reload',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ const before=apiCalls;
+ await page.goto('/');
+ await page.getByLabel('New project').fill('Direct API synthetic');
+ await page.getByRole('button',{name:'Add',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Direct API synthetic'})).toBeVisible();
+ await page.getByLabel('Chat title').fill('API scene');
+ await page.getByRole('button',{name:'Add chat',exact:true}).click();
+ await page.getByLabel('Import reference file').setInputFiles({name:'api-reference.png',mimeType:'image/png',buffer:png});
+ await expect(page.getByText('Saved original: api-reference.png')).toBeVisible();
+ await page.getByRole('button',{name:'Add to draft',exact:true}).click();
+ await page.getByLabel(/Prompt draft/).fill('Synthetic product clip.');
+ await page.getByLabel('Operation').selectOption('video');
+ await page.getByLabel('Aspect ratio').selectOption('9:16');
+ await page.getByLabel('Duration seconds').fill('3');
+ await page.getByLabel('Resolution').fill('360p');
+ await page.getByRole('button',{name:'Prepare direct API video'}).click();
+ await expect(page.getByText('API video prepared. Review the saved request before spending.')).toBeVisible();
+ expect(apiCalls).toBe(before);
+ await expect(page.getByText(/Estimated video output cost:.*0\.07 USD/)).toBeVisible();
+ const generate=page.getByRole('button',{name:'Generate video (paid API)',exact:true});
+ page.once('dialog',d=>d.dismiss());await generate.click();expect(apiCalls).toBe(before);
+ page.once('dialog',d=>d.accept());await generate.click();
+ await expect(page.getByText('API video saved locally.')).toBeVisible();
+ await expect(page.getByRole('heading',{name:/API result · omni-/})).toBeVisible();
+ expect(apiCalls).toBe(before+1);
+ const downloadPromise=page.waitForEvent('download');
+ await page.getByRole('link',{name:'Download original'}).first().click();
+ const download=await downloadPromise;expect(readFileSync(await download.path())).toEqual(mp4);
+ await page.reload();
+ await page.getByRole('button',{name:'Direct API synthetic',exact:true}).click();
+ await page.getByRole('button',{name:'API scene',exact:true}).click();
+ await page.getByRole('button',{name:/video · Gemini Developer API.*completed/i}).click();
+ await expect(page.getByRole('heading',{name:'video · completed'})).toBeVisible();
+ await expect(page.getByText('Interaction: v1_browser_fixture')).toBeVisible();
+ await expect(generate).toHaveCount(0);
+ expect(apiCalls).toBe(before+1);
  expect(errors).toEqual([]);
 });
