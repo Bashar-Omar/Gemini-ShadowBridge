@@ -18,3 +18,5 @@
 @media(max-width:700px){.send-hint{max-width:63%}.inline-request{padding-left:30px}.assistant-label{margin-left:-30px}.composer-area{position:relative}.send-button{min-width:76px;padding:9px 15px}}
 
 .advanced-requests>.quiet-button{font-size:12px;color:var(--muted);padding:6px 0}.notes>select{max-width:100%;margin:8px 0}.send-button:disabled{opacity:.55}
+
+.conversation:has(.advanced-requests>button[aria-expanded=true]) .composer-area,.conversation:has(.notes[open]) .composer-area{position:relative}.thread .message{scroll-margin-top:88px}.inline-request .error a{display:inline-block;margin-top:4px}

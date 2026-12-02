@@ -20,6 +20,7 @@ test.beforeAll(async()=>{
   if(init?.method==='GET'&&String(input).endsWith('/v1_pending_chat')){checks++;return new Response(JSON.stringify({id:'v1_pending_chat',status:'completed',steps:[{type:'model_output',content:[{type:'text',text:'Inline recovered answer'}]}]}));}
   apiCalls++;expect(String(input)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');expect(init?.method).toBe('POST');
   const body=JSON.parse(String(init?.body));
+  if(body.input.some((p:{text?:string})=>p.text?.includes('NEXT TASK\nQuota rejection test\n\n')))return new Response(JSON.stringify({error:{message:'Quota exhausted'}}),{status:429});
   if(body.input.some((p:{text?:string})=>p.text?.includes('NEXT TASK\nOne click pending test\n\n')))return new Response(JSON.stringify({id:'v1_pending_chat',status:'in_progress'}));
   if(body.model==='gemini-3.8-flash'||body.model==='gemini-nano-banana-2.1'){const text=body.model==='gemini-3.8-flash';expect(body.response_format.type).toBe(text?'text':'image');return new Response(JSON.stringify({id:'v1_browser_'+apiCalls,status:'completed',steps:[{type:'model_output',content:[text?{type:'text',text:'Synthetic creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]}));}
   expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
@@ -215,6 +216,12 @@ test('one-click direct chat: no modal, inline result, automatic GET recovery, em
  await page.getByRole('button',{name:'One click chat',exact:true}).click();
  await expect(page.getByRole('region',{name:'Chat history'}).locator('img')).toBeVisible();
  expect(apiCalls).toBe(before+2);
+ await page.getByLabel('Execution mode').selectOption('api');
+ await page.getByLabel('Operation').selectOption('text');
+ await page.getByLabel(/Prompt draft/).fill('Quota rejection test');
+ await page.getByRole('button',{name:'Send (paid API)'}).click();
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText(/Nothing was sent to another account/)).toBeVisible();
+ expect(apiCalls).toBe(before+3);expect(browserCalls.length).toBe(beforeBrowser);expect(dialogs).toEqual([]);
 });
 
 test('chat-first onboarding: start without project setup, optional local API key and mobile navigation',async({page})=>{
@@ -245,7 +252,14 @@ test('chat-first onboarding: start without project setup, optional local API key
  await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Workspace/}).click();
  await expect(page.getByLabel(/Prompt draft/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Configure generation connection'})).toBeVisible();
+ const launchCount=browserCalls.length;
+ await page.getByLabel(/Prompt draft/).fill('Keep this local without a connection');
+ await page.getByLabel(/Prompt draft/).press('Enter');
  await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+ await expect(page.getByLabel(/Prompt draft/)).toHaveValue(/Keep this local without a connection/);
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('Keep this local without a connection',{exact:true})).toHaveCount(0);
+ expect(browserCalls.length).toBe(launchCount);expect(apiCalls).toBe(before);
+ await page.getByLabel(/Prompt draft/).fill('');
  await expect(page.getByRole('button',{name:'Open navigation'})).toHaveAttribute('aria-expanded','false');
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:900});await page.reload();
