@@ -188,11 +188,14 @@ test('quick return: multi-file references, one active request, reload and explic
  await expect(page.getByLabel('Attach reference')).toBeEnabled();
  await page.getByLabel('Attach reference').setInputFiles([{name:'ref1.png',mimeType:'image/png',buffer:png},{name:'ref2.webm',mimeType:'video/webm',buffer:webm}]);
  await expect(page.getByText('Draft references (2/8)')).toBeVisible();
+ await expect(page.getByLabel(/Prompt draft/)).toBeEnabled();
  const dropped=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'extra.webp',{type:'image/webp'}));return dt;},Array.from(Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoEAAQAAUAmJaACdLoB+AADsAD+8iJf/LPn8NnHv/5BcsLriMAAAA==','base64')));
  await page.getByRole('region',{name:'Message composer'}).dispatchEvent('drop',{dataTransfer:dropped});
  await expect(page.getByText('Draft references (3/8)')).toBeVisible();
+ await expect(page.getByText('Saved original: extra.webp')).toBeVisible();
+ await expect(page.getByLabel(/Prompt draft/)).toBeEnabled();
  const pasted=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'duplicate.png',{type:'image/png'}));return dt;},Array.from(png));
- await page.getByLabel(/Prompt draft/).dispatchEvent('paste',{clipboardData:pasted});
+ await page.getByLabel(/Prompt draft/).evaluate((el,dt)=>el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt as DataTransfer})),pasted);
  await expect(page.getByText('Saved original: ref1.png')).toBeVisible();
  await expect(page.getByText('Draft references (3/8)')).toBeVisible();
  await page.getByLabel(/Prompt draft/).fill('Quick scene with product');
@@ -203,6 +206,7 @@ test('quick return: multi-file references, one active request, reload and explic
  await expect(page.getByLabel('Import job result')).toBeDisabled();
  await page.getByRole('button',{name:'Prepare for Google'}).click();
  await expect(page.getByText('Previous requests (1)')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Prepare for Google'})).toBeEnabled();
  await page.reload();
  await page.getByRole('button',{name:'Quick return',exact:true}).click();
  await page.getByRole('button',{name:'Quick scene',exact:true}).click();
