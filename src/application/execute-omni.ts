@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {DomainError} from '../domain/rules.ts';
-import {omniModel,omniSettings,referenceBudget} from '../domain/omni.ts';
+import {directModels,directSpec,referenceBudget} from '../domain/omni.ts';
 import type {ReferenceSnapshot} from '../domain/media.ts';
 import type {WorkspaceStore} from './ports.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
@@ -15,11 +15,17 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
   store.updateApi(jobId,{status:'pending',interactionId:reply.id});
   if(['failed','cancelled','canceled'].includes(reply.status)){store.updateApi(jobId,{status:'failed',errorCode:'PROVIDER_'+reply.status.toUpperCase()});return;}
   if(reply.status!=='completed'){if(!reply.id&&!store.getJob(jobId).apiRun?.interaction_id)throw new Error('No recoverable interaction ID');return;}
-  const output=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[]).find(c=>c.type==='video'&&c.mime_type==='video/mp4'&&typeof c.data==='string');
-  if(!output?.data||output.data.length>88*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(output.data))throw new Error('Missing or invalid inline MP4');
+  const detail=store.getJob(jobId),operation=detail.job.operation;
+  const parts=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[])??[];
+  if(operation==='text'){
+   const text=parts.filter(p=>p.type==='text'&&typeof p.text==='string').map(p=>p.text).join('\n');
+   store.completeApiText(jobId,text);return;
+  }
+  const output=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[]).find(c=>c.type===operation&&(operation==='video'?c.mime_type==='video/mp4':['image/png','image/jpeg','image/webp'].includes(c.mime_type??''))&&typeof c.data==='string');
+  if(!output?.data||output.data.length>88*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(output.data))throw new Error('Missing or invalid inline media');
   const bytes=Buffer.from(output.data,'base64');
   async function* stream(){yield bytes;}
-  await media.import(projectId,'omni-'+jobId+'.mp4',stream(),jobId,'api');
+  await media.import(projectId,(operation==='video'?'omni-':'image-')+jobId+(operation==='video'?'.mp4':'.png'),stream(),jobId,'api');
  }
  async function execute(jobId:string,action:'start'|'check'){
   if(busy)throw new DomainError('API_BUSY','One API request at a time.',409);
@@ -34,9 +40,10 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
     catch{store.updateApi(jobId,{status:'unknown',errorCode:'CHECK_OR_IMPORT_FAILED'});}
    }else{
     if(run.status!=='ready')throw new DomainError('ALREADY_DISPATCHED','Do not resend this request.',409);
-    const settings=omniSettings(JSON.parse(String(detail.job.settings_json)));
+    const spec=directSpec(JSON.parse(String(detail.job.settings_json)));
+    if(run.model!==spec.model)throw new DomainError('API_MODEL','Saved model differs from current adapter. Prepare a new request deliberately.');
     const refs=JSON.parse(String(detail.packet.manifest_json)) as ReferenceSnapshot[];
-    if(refs.length>6)throw new DomainError('API_REFERENCES','At most six reference images.');
+    if(refs.length>spec.maxReferences)throw new DomainError('API_REFERENCES','Too many reference images.');
     const parts:object[]=[];let total=0;
     for(const ref of refs){
      const {asset}=await media.open(projectId,ref.id);
@@ -48,7 +55,7 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
     }
     parts.push({type:'text',text:String(detail.packet.content)});
     store.beginApi(jobId,fingerprint);
-    try{await consume(jobId,projectId,await provider.create({model:omniModel,input:parts,response_format:settings,store:true}));}
+    try{await consume(jobId,projectId,await provider.create({model:run.model,input:parts,response_format:spec.responseFormat,store:true}));}
     catch(e){
      const code=e instanceof ProviderHttpError?e.code:'OUTCOME_OR_IMPORT_UNKNOWN';
      // Rejections are terminal. A timeout/5xx/invalid reply may have been accepted and billed.
@@ -59,5 +66,17 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
    return store.getJob(jobId);
   }finally{busy=false;}
  }
- return {execute};
+ async function checkModels(){
+  if(busy)throw new DomainError('API_BUSY','One API request at a time.',409);
+  busy=true;
+  try{
+   const results=[];
+   for(const [operation,model] of Object.entries(directModels)){
+    try{await provider.modelMetadata(model);results.push({operation,model,status:'metadata_available',error:null});}
+    catch(e){results.push({operation,model,status:'unverified',error:e instanceof ProviderHttpError?e.code:'NETWORK_OR_RESPONSE_ERROR'});}
+   }
+   return results;
+  }finally{busy=false;}
+ }
+ return {execute,checkModels};
 }

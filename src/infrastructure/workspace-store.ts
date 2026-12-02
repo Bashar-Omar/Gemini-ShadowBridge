@@ -114,7 +114,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   run('UPDATE context_packets SET manifest_json=? WHERE id=?',JSON.stringify(snap.references),pid);
   for(const ref of snap.references)run('INSERT INTO packet_assets VALUES(?,?,?)',pid,ref.id,ref.sha256);
   run('INSERT INTO jobs(id,chat_id,account_id,account_label,surface,context_packet_id,mode,operation,prompt,settings_json,draft_version,state,idempotency_key,request_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',jid,id,input.accountId,String(snap.account.display_name),String(snap.account.surface),pid,'manual_google',settings.operation??'text',String(snap.draft.text),String(snap.draft.settings_json),input.draftVersion,planned.state,input.idempotencyKey,requestHash,t,t);
-  if(snap.account.api_only)run('INSERT INTO api_runs(job_id,model,status,created_at,updated_at) VALUES(?,?,?,?,?)',jid,omniModel,'ready',t,t);
+  if(snap.account.api_only)run('INSERT INTO api_runs(job_id,model,status,created_at,updated_at) VALUES(?,?,?,?,?)',jid,planned.apiModel??omniModel,'ready',t,t);
   event(jid,null,planned.state,snap.account.api_only?'Developer API context prepared (no submission)':planned.state==='blocked_quota'?'Recorded quota exhausted':'Manual context prepared');
   addMessage(id,'user',String(snap.draft.text),jid,input.accountId,'handoff');
   return jobDetail(jid);
@@ -204,6 +204,15 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   if(ar.status!=='ready'||job.state!=='prepared')throw new DomainError('ALREADY_DISPATCHED','This request has already been dispatched or cancelled. No second generation will be sent.',409);
   run("UPDATE api_runs SET status='dispatching',key_fingerprint=?,updated_at=? WHERE job_id=?",fingerprint,now(),jobId);
   change(job,'user_submitted','Developer API dispatch recorded before network request (not manual submission)');
+ });},
+ completeApiText(jobId:string,content:string){return tx(()=>{
+  const job=jobDetail(jobId).job;chat(String(job.chat_id),true);
+  const ar=requireRow(one('SELECT * FROM api_runs WHERE job_id=?',jobId));
+  if(job.operation!=='text'||!['pending','unknown','dispatching'].includes(String(ar.status))||!['user_submitted','needs_reconciliation'].includes(String(job.state)))throw new DomainError('INVALID_TRANSITION','API text result is not eligible.');
+  if(!content.trim()||content.length>100000)throw new DomainError('API_TEXT_LIMIT','Missing or oversized API text result.');
+  addMessage(String(job.chat_id),'assistant',content,jobId,String(job.account_id),'imported_text');
+  run("UPDATE api_runs SET status='completed',error_code=NULL,updated_at=? WHERE job_id=?",now(),jobId);
+  change(job,'succeeded','Developer API text result saved');
  });},
  updateApi(jobId:string,input:{status:'pending'|'unknown'|'failed';interactionId?:string;errorCode?:string}){return tx(()=>{
   const job=jobDetail(jobId).job,ar=requireRow(one('SELECT * FROM api_runs WHERE job_id=?',jobId));

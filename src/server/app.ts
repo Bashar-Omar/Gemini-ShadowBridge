@@ -10,6 +10,7 @@ import {ZodError} from 'zod';
 import {z} from 'zod';
 import {browserSession} from '../application/browser-session.ts';
 import type {BrowserLauncher} from '../application/browser-session.ts';
+import {directModels} from '../domain/omni.ts';
 import {executeOmni} from '../application/execute-omni.ts';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
@@ -49,7 +50,13 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
   if(!browser)throw new DomainError('BROWSER_UNAVAILABLE','Open Google manually in your browser.',503);
   return wrap(await browser.openRequest(id(r)));
  });
- app.get(p+'/developer-api',()=>wrap({configured:!!omni,model:'gemini-omni-1.2-flash',billing:'separate'}));
+ app.get(p+'/developer-api',()=>wrap({configured:!!omni,model:directModels.video,models:directModels,billing:'separate'}));
+ app.post(p+'/developer-api/check-models',async r=>{
+  z.object({}).strict().parse(r.body);
+  if(!omni)throw new DomainError('API_NOT_CONFIGURED','Configure the Developer API first.',503);
+  if(apiActive)throw new DomainError('API_BUSY','One API request at a time.',409);
+  apiActive=true;try{return wrap(await omni.checkModels());}finally{apiActive=false;}
+ });
  app.put(p+'/developer-api/key',r=>{
   if(apiActive)throw new DomainError('API_BUSY','Wait for the current request before changing the connection.',409);
   if(!options.media)throw new DomainError('API_NOT_CONFIGURED','Media storage unavailable.',503);

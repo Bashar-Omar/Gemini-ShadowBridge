@@ -9,7 +9,7 @@ export type AccountEdit={displayName?:string;profileLabel?:string;confirmed?:boo
 export type QuotaInput={status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string};
 export type HandoffInput={account:Row;quota:Row|undefined;draft:Row;instructions:string;instructionVersionId:string;history:{role:string;content:string}[];total:number;throughSequence:number;references:ReferenceSnapshot[]};
 export type JobCreate={accountId:string;draftVersion:number;idempotencyKey:string;reuseActive?:true};
-export type PacketPlan={content:string;omitted:number;state:'prepared'|'blocked_quota'};
+export type PacketPlan={content:string;omitted:number;state:'prepared'|'blocked_quota';apiModel?:string};
 export type JobDetail={job:Row;packet:Row;events:Row[];assets:AssetRecord[];apiRun:ApiRunPublic|null};
 export interface WorkspaceStore {
  projects():Row[];
@@ -37,6 +37,7 @@ export interface WorkspaceStore {
  developerAccount():Row;
  apiRunInternal(jobId:string):{detail:JobDetail;projectId:string;fingerprint:string|null};
  beginApi(jobId:string,fingerprint:string):void;
+ completeApiText(jobId:string,content:string):void;
  updateApi(jobId:string,input:{status:'pending'|'unknown'|'failed';interactionId?:string;errorCode?:string}):void;
  listAssets(projectId:string,before?:string):AssetRecord[];
  getAsset(projectId:string,assetId:string):AssetRecord;

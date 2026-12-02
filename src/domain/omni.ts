@@ -12,3 +12,18 @@ export function omniSettings(settings:Record<string,unknown>):OmniSettings{
  return {type:'video',aspect_ratio:ratio,duration:duration+'s',resolution};
 }
 export type ApiRunPublic={model:string;status:string;interaction_id:string|null;error_code:string|null};
+
+export const directModels={text:'gemini-3.8-flash',image:'gemini-nano-banana-2.1',video:omniModel} as const;
+export type DirectOperation=keyof typeof directModels;
+export function directSpec(settings:Record<string,unknown>){
+ const operation=settings.operation??'text';
+ if(operation!=='text'&&operation!=='image'&&operation!=='video')throw new DomainError('API_OPERATION','Unsupported direct operation.');
+ const model=directModels[operation];
+ if(settings.modelLabel&&settings.modelLabel!==model)throw new DomainError('API_MODEL','Use '+model+' or leave model label empty.');
+ if(operation==='video')return {operation,model,responseFormat:omniSettings(settings),maxReferences:6};
+ if(operation==='text')return {operation,model,responseFormat:{type:'text'},maxReferences:8};
+ const ratio=settings.aspectRatio??'1:1',size=settings.resolution??'1K';
+ if(!['1:1','9:16','16:9'].includes(String(ratio)))throw new DomainError('API_RATIO','Choose 1:1, 9:16 or 16:9.');
+ if(!['1K','2K','4K'].includes(String(size)))throw new DomainError('API_RESOLUTION','Choose image size 1K, 2K or 4K.');
+ return {operation,model,responseFormat:{type:'image',aspect_ratio:ratio,image_size:size,mime_type:'image/png'},maxReferences:8};
+}

@@ -1,6 +1,6 @@
 import type {WorkspaceStore,HandoffInput,JobCreate} from './ports.ts';
 import {DomainError,contextText,officialUrl} from '../domain/rules.ts';
-import {omniSettings} from '../domain/omni.ts';
+import {directSpec} from '../domain/omni.ts';
 import type {Surface} from '../domain/rules.ts';
 function packet(input:HandoffInput){
  if(input.account.disabled_at)throw new DomainError('ACCOUNT_DISABLED','Account alias is disabled.');
@@ -26,9 +26,9 @@ export function workspace(store:WorkspaceStore){
  prepareApiJob(id:string,request:Omit<JobCreate,'accountId'>){
   const account=store.developerAccount();
   return store.createJob(id,{...request,accountId:String(account.id)},input=>{
-   omniSettings(JSON.parse(String(input.draft.settings_json)));
-   if(input.references.length>6||input.references.some(r=>!['image/png','image/jpeg'].includes(r.mime)))throw new DomainError('API_REFERENCES','Use up to six PNG/JPEG reference images for direct video.');
-   return {...packet(input),state:'prepared'};
+   const spec=directSpec(JSON.parse(String(input.draft.settings_json)));
+   if(input.references.length>spec.maxReferences||input.references.some(r=>!['image/png','image/jpeg'].includes(r.mime)))throw new DomainError('API_REFERENCES','Use up to '+spec.maxReferences+' PNG/JPEG reference images for direct '+spec.operation+'.');
+   return {...packet(input),state:'prepared',apiModel:spec.model};
   });
  }
  };
