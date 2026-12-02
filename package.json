@@ -12,7 +12,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:integration": "node --test tests/workspace.test.ts tests/http.test.ts tests/jobs.test.ts tests/media.test.ts tests/upgrade.test.ts",
+    "test:integration": "node --test tests/workspace.test.ts tests/http.test.ts tests/jobs.test.ts tests/media.test.ts tests/upgrade.test.ts tests/omni.test.ts",
     "lint": "eslint .",
     "test:smoke": "node --test tests/build.smoke.ts",
     "test:e2e": "playwright test"

@@ -1,0 +1,79 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {openDatabase} from '../src/infrastructure/database.ts';import {createWorkspaceStore} from '../src/infrastructure/workspace-store.ts';import {workspace} from '../src/application/workspace.ts';import {createMediaFiles} from '../src/infrastructure/media-files.ts';import {executeOmni} from '../src/application/execute-omni.ts';import {createApp} from '../src/server/app.ts';import {omniSettings,omniModel} from '../src/domain/omni.ts';import {png,mp4} from './fixtures/media.ts';
+async function setup(){
+ const dir=mkdtempSync(join(tmpdir(),'sb-api-')),db=openDatabase(join(dir,'db.sqlite')),w=workspace(createWorkspaceStore(db)),media=await createMediaFiles(join(dir,'media'),w);
+ const p=String(w.createProject('Synthetic','Preserve packaging').id),c=String(w.createChat(p,'Scene').id);
+ async function* ref(){yield png;}
+ const asset=await media.import(p,'reference.png',ref());
+ const d=w.saveDraft(c,{text:'Generate a demo',settings:{operation:'video',aspectRatio:'9:16',durationSeconds:3,resolution:'360p',referenceAssetIds:[asset.id]},version:0});
+ const req={draftVersion:Number(d.version),idempotencyKey:randomUUID()};
+ const j=w.prepareApiJob(c,req);
+ return {dir,db,w,media,p,c,asset,req,jid:String(j.job.id),cleanup(){db.close();rmSync(dir,{recursive:true,force:true});}};
+}
+const completed={id:'v1_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]};
+const json=(x:unknown,status=200)=>new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json'}});
+test('official REST request includes verified refs and settings; real media persisted; duplicate dispatch blocked',async()=>{
+ const x=await setup();let count=0;
+ try{
+ assert.equal(x.w.accounts().length,0);assert.equal(x.w.prepareApiJob(x.c,x.req).job.id,x.jid);
+ assert.throws(()=>x.w.actOnJob(x.jid,'mark_submitted'),/developer API controls/);
+ const executor=executeOmni(x.w,x.media,'synthetic-key',async(input,init)=>{
+  count++;assert.equal(String(input),'https://generativelanguage.googleapis.com/v1beta/interactions');
+  assert.equal(init?.method,'POST');assert.equal(new Headers(init?.headers).get('x-goog-api-key'),'synthetic-key');
+  const body=JSON.parse(String(init?.body));assert.equal(body.model,omniModel);assert.equal(body.response_format.duration,'3s');
+  assert.equal(body.response_format.resolution,'360p');assert.equal(body.input[0].data,png.toString('base64'));assert.match(body.input[1].text,/Preserve packaging/);
+  return json(completed);
+ });
+ const result=await executor.execute(x.jid,'start');
+ assert.equal(result.apiRun?.status,'completed');assert.equal(result.job.state,'succeeded');
+ assert.equal(result.apiRun?.interaction_id,'v1_fixture');assert.equal(result.assets.length,1);assert.equal(result.assets[0].mime,'video/mp4');
+ assert.deepEqual(readFileSync((await x.media.open(x.p,result.assets[0].id)).path),mp4);
+ assert.match(String(x.w.thread(x.c).messages.at(-1)?.content),/Developer API/);
+ assert.ok(!JSON.stringify(result).includes('synthetic-key'));
+ await assert.rejects(executor.execute(x.jid,'start'),/resend/);assert.equal(count,1);
+ }finally{x.cleanup();}
+});
+test('pending interaction is retrieved after recovery with same key; never new POST',async()=>{
+ const x=await setup();const calls:string[]=[];
+ try{
+ const transport:typeof fetch=async(input,init)=>{calls.push(init?.method??'');return init?.method==='POST'?json({id:'v1_fixture',status:'in_progress'}):json(completed);};
+ const executor=executeOmni(x.w,x.media,'same-key',transport);
+ assert.equal((await executor.execute(x.jid,'start')).apiRun?.status,'pending');x.w.recoverJobs();
+ assert.equal(x.w.getJob(x.jid).job.state,'needs_reconciliation');
+ await assert.rejects(executeOmni(x.w,x.media,'other-key',transport).execute(x.jid,'check'),/original/);
+ assert.equal((await executor.execute(x.jid,'check')).apiRun?.status,'completed');assert.deepEqual(calls,['POST','GET']);
+ }finally{x.cleanup();}
+});
+test('429 pauses further dispatch; uncertain network failure without ID cannot be resent or marked successful manually',async()=>{
+ for(const fail of ['quota','network']){
+  const x=await setup();let calls=0;
+  try{
+   const executor=executeOmni(x.w,x.media,'fake-key',async()=>{calls++;if(fail==='network')throw new Error('offline');return json({},429);});
+   const result=await executor.execute(x.jid,'start');
+   assert.equal(result.apiRun?.status,fail==='quota'?'failed':'unknown');
+   await assert.rejects(executor.execute(x.jid,'start'),/resend/);
+   await assert.rejects(executor.execute(x.jid,'check'),/No recoverable/);
+   async function* bytes(){yield mp4;}
+   await assert.rejects(x.media.import(x.p,'fake.mp4',bytes(),x.jid),/correct execution/);
+   assert.equal(calls,1);
+  }finally{x.cleanup();}
+ }
+});
+test('local HTTP consent gate: preparation does not generate; explicit billing acknowledgement required',async()=>{
+ const x=await setup();let calls=0;const executor=executeOmni(x.w,x.media,'local-test',async()=>{calls++;return json(completed);});
+ const app=createApp(x.w,{port:4317,dist:'dist',media:x.media,omni:executor});const host='127.0.0.1:4317',origin='http://'+host;
+ try{
+ const s=await app.inject({url:'/api/v1/session',headers:{host}});
+ const headers={host,origin,'x-shadowbridge-session':s.json().data.token};
+ const endpoint='/api/v1/jobs/'+x.jid+'/api-execute';
+ assert.equal((await app.inject({method:'POST',url:endpoint,headers,payload:{action:'start',acceptBilling:false}})).statusCode,400);
+ assert.equal(calls,0);
+ const r=await app.inject({method:'POST',url:endpoint,headers,payload:{action:'start',acceptBilling:true}});
+ assert.equal(r.statusCode,200,r.body);assert.equal(r.json().data.apiRun.status,'completed');assert.equal(calls,1);
+ }finally{await app.close();x.cleanup();}
+});
+test('video settings enforce documented duration/ratio and restricted initial resolution',()=>{
+ assert.deepEqual(omniSettings({operation:'video'}),{type:'video',aspect_ratio:'9:16',duration:'3s',resolution:'360p'});
+ for(const bad of [{operation:'text'},{operation:'video',durationSeconds:16},{operation:'video',aspectRatio:'1:1'},{operation:'video',resolution:'4k'},{operation:'video',modelLabel:'veo'}])assert.throws(()=>omniSettings(bad));
+});
