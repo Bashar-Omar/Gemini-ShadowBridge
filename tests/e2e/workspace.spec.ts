@@ -16,8 +16,11 @@ test.beforeAll(async()=>{
  db=openDatabase(join(dir,'test.sqlite'));const service=workspace(createWorkspaceStore(db));
  const media=await createMediaFiles(join(dir,'media'),service);
  const omni=executeOmni(service,media,'synthetic-ci-key',async(input,init)=>{
+  if(init?.method==='GET'&&String(input).includes('/models/'))return new Response(JSON.stringify({name:'models/'+String(input).split('/').at(-1)}));
   apiCalls++;expect(String(input)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');expect(init?.method).toBe('POST');
-  const body=JSON.parse(String(init?.body));expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
+  const body=JSON.parse(String(init?.body));
+  if(body.model==='gemini-3.8-flash'||body.model==='gemini-nano-banana-2.1'){const text=body.model==='gemini-3.8-flash';expect(body.response_format.type).toBe(text?'text':'image');return new Response(JSON.stringify({id:text?'v1_browser_text':'v1_browser_image',status:'completed',steps:[{type:'model_output',content:[text?{type:'text',text:'Synthetic creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]}));}
+  expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
   return new Response(JSON.stringify({id:'v1_browser_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]}),{status:200,headers:{'Content-Type':'application/json'}});
  });
  app=createApp(service,{port:4318,dist:resolve('dist'),media,omni,browser:{async status(){return {available:true,browser:'Chrome'};},async open(id,surface){browserCalls.push(id+':'+surface);return {opened:true,browser:'Chrome'};}}});
@@ -140,6 +143,34 @@ test('real browser: direct API video preparation, explicit billing confirmation,
  await expect(generate).toHaveCount(0);
  expect(apiCalls).toBe(before+1);
  expect(errors).toEqual([]);
+});
+
+test('direct text and image in chat, metadata check never dispatches generation',async({page})=>{
+ await page.goto('/');
+ const before=apiCalls;
+ await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Settings/}).click();
+ await page.getByRole('button',{name:'Check models'}).click();
+ await expect(page.getByText('Metadata available — generation unverified')).toHaveCount(3);
+ expect(apiCalls).toBe(before);
+ await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Workspace/}).click();
+ await page.getByRole('button',{name:'Start a new chat'}).click();
+ await page.getByLabel(/Prompt draft/).fill('Write a creative concept.');
+ await page.getByRole('button',{name:'Prepare direct API text'}).click();
+ await expect(page.getByRole('heading',{name:'text · ready'})).toBeVisible();
+ expect(apiCalls).toBe(before);
+ page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Generate text (paid API)'}).click();
+ await expect(page.getByText('Synthetic creative answer',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'text · completed'})).toBeVisible();
+ await page.getByRole('button',{name:'Start next prompt'}).click();
+ await page.getByLabel(/Prompt draft/).fill('Make a product visual.');
+ await page.getByLabel('Operation').selectOption('image');
+ await page.getByLabel('Image size').selectOption('2K');
+ await page.getByRole('button',{name:'Prepare direct API image'}).click();
+ await expect(page.getByRole('heading',{name:'image · ready'})).toBeVisible();
+ page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Generate image (paid API)'}).click();
+ await expect(page.getByRole('heading',{name:/API result · image-/})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'image · completed'})).toBeVisible();
+ expect(apiCalls).toBe(before+2);
 });
 
 test('chat-first onboarding: start without project setup, optional local API key and mobile navigation',async({page})=>{

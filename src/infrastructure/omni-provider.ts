@@ -40,7 +40,12 @@ export function omniProvider(key:string,transport:typeof fetch=fetch){
   if(!/^[a-z0-9.-]{1,100}$/.test(model))throw new DomainError('API_MODEL','Invalid model.');
   const response=await transport('https://generativelanguage.googleapis.com/v1beta/models/'+model,{method:'GET',redirect:'error',headers:{'x-goog-api-key':key},signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw await safeProviderError(response);
-  await response.body?.cancel();return true;
+  const chunks:Buffer[]=[];let bytes=0;
+  if(!response.body)throw new Error('Missing model metadata');
+  for await(const chunk of response.body as unknown as AsyncIterable<Uint8Array>){bytes+=chunk.byteLength;if(bytes>256*1024)throw new Error('Model metadata too large');chunks.push(Buffer.from(chunk));}
+  const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(value?.name!=='models/'+model)throw new Error('Unexpected model metadata');
+  return true;
  },create:(body:unknown)=>request('POST','',body),get:(id:string)=>{
   if(!/^[A-Za-z0-9_-]{1,256}$/.test(id))throw new DomainError('INVALID_INTERACTION','Invalid stored interaction ID.');
   return request('GET','/'+id);

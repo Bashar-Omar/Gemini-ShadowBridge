@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
-import {openDatabase} from '../src/infrastructure/database.ts';import {createWorkspaceStore} from '../src/infrastructure/workspace-store.ts';import {workspace} from '../src/application/workspace.ts';import {createMediaFiles} from '../src/infrastructure/media-files.ts';import {executeOmni} from '../src/application/execute-omni.ts';import {createApp} from '../src/server/app.ts';import {omniSettings,omniModel} from '../src/domain/omni.ts';import {png,mp4} from './fixtures/media.ts';
+import {openDatabase} from '../src/infrastructure/database.ts';import {createWorkspaceStore} from '../src/infrastructure/workspace-store.ts';import {workspace} from '../src/application/workspace.ts';import {createMediaFiles} from '../src/infrastructure/media-files.ts';import {executeOmni} from '../src/application/execute-omni.ts';import {createApp} from '../src/server/app.ts';import {omniSettings,omniModel,directModels,directSpec} from '../src/domain/omni.ts';import {png,mp4} from './fixtures/media.ts';
 async function setup(){
  const dir=mkdtempSync(join(tmpdir(),'sb-api-')),db=openDatabase(join(dir,'db.sqlite')),w=workspace(createWorkspaceStore(db)),media=await createMediaFiles(join(dir,'media'),w);
  const p=String(w.createProject('Synthetic','Preserve packaging').id),c=String(w.createChat(p,'Scene').id);
@@ -104,4 +104,52 @@ test('UI connection is session-only, protected, never echoes the key and disconn
   assert.equal((await app.inject({method:'DELETE',url,headers})).json().data.configured,false);
   assert.equal((await app.inject({url:'/api/v1/developer-api',headers})).json().data.configured,false);
  }finally{await app.close();x.cleanup();}
+});
+
+test('direct text and image use the pinned model, explicit consent and durable actual output',async()=>{
+ for(const operation of ['text','image'] as const){
+  const x=await setup();try{
+   const d=x.w.saveDraft(x.c,{text:'Creative task',settings:{operation,referenceAssetIds:[x.asset.id],...(operation==='image'?{aspectRatio:'1:1',resolution:'2K'}:{})},version:1});
+   const j=x.w.prepareApiJob(x.c,{draftVersion:Number(d.version),idempotencyKey:randomUUID()}),jid=String(j.job.id);
+   assert.equal(j.apiRun?.model,directModels[operation]);
+   let calls=0;
+   const executor=executeOmni(x.w,x.media,'synthetic-key',async(_url,init)=>{
+    calls++;assert.equal(init?.method,'POST');const body=JSON.parse(String(init?.body));
+    assert.equal(body.model,directModels[operation]);assert.equal(body.response_format.type,operation);assert.equal(body.input[0].data,png.toString('base64'));
+    if(operation==='image'){assert.equal(body.response_format.image_size,'2K');assert.equal(body.response_format.aspect_ratio,'1:1');}
+    return json({id:'v1_'+operation,status:'completed',steps:[{type:'model_output',content:[operation==='text'?{type:'text',text:'Actual creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]});
+   });
+   assert.equal(calls,0);
+   const result=await executor.execute(jid,'start');assert.equal(result.apiRun?.status,'completed');assert.equal(result.job.state,'succeeded');
+   if(operation==='text'){assert.equal(result.assets.length,0);assert.equal(x.w.thread(x.c).messages.at(-1)?.content,'Actual creative answer');}
+   else{assert.equal(result.assets[0].mime,'image/png');assert.deepEqual(readFileSync((await x.media.open(x.p,result.assets[0].id)).path),png);}
+   await assert.rejects(executor.execute(jid,'start'),/resend/);assert.equal(calls,1);
+  }finally{x.cleanup();}
+ }
+});
+test('model checks send only GET metadata, classify errors and do not create jobs or reveal key',async()=>{
+ const x=await setup();try{
+  const calls:string[]=[];
+  const executor=executeOmni(x.w,x.media,'private-test-key',async(url,init)=>{
+   assert.equal(init?.method,'GET');assert.equal(init?.body,undefined);
+   const model=String(url).split('/').at(-1)!;calls.push(model);
+   return model===directModels.video?json({error:{message:'private-test-key'}},403):json({name:'models/'+model});
+  });
+  const app=createApp(x.w,{port:4317,dist:'dist',media:x.media,omni:executor});const host='127.0.0.1:4317',origin='http://'+host;
+  try{
+   const token=(await app.inject({url:'/api/v1/session',headers:{host}})).json().data.token;
+   const headers={host,origin,'x-shadowbridge-session':token};
+   const path='/api/v1/developer-api/check-models';
+   assert.equal((await app.inject({url:path,method:'POST',headers:{host,origin},payload:{}})).statusCode,401);
+   const r=await app.inject({url:path,method:'POST',headers,payload:{}});assert.equal(r.statusCode,200,r.body);
+   assert.deepEqual(calls,Object.values(directModels));assert.deepEqual(r.json().data.map((m:{status:string})=>m.status),['metadata_available','metadata_available','unverified']);
+   assert.equal(r.json().data[2].error,'HTTP_403');assert.ok(!r.body.includes('private-test-key'));assert.equal(x.w.listJobs(x.c).length,1);
+  }finally{await app.close();}
+ }finally{x.cleanup();}
+});
+test('direct model settings reject mismatched operations and invalid image sizes',()=>{
+ assert.equal(directSpec({}).model,directModels.text);
+ assert.equal(directSpec({operation:'image'}).model,directModels.image);
+ assert.throws(()=>directSpec({operation:'image',resolution:'720p'}),/image size/);
+ assert.throws(()=>directSpec({operation:'text',modelLabel:omniModel}),/leave model label/);
 });
