@@ -10,7 +10,7 @@ import {ZodError} from 'zod';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
 export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>}){
- const app=Fastify({logger:false,bodyLimit:128*1024,trustProxy:false});
+ const app=Fastify({logger:false,bodyLimit:128*1024,requestTimeout:300000,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
  app.addHook('onRequest',async(req,reply)=>{

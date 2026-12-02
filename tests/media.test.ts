@@ -9,7 +9,7 @@ import {createWorkspaceStore} from '../src/infrastructure/workspace-store.ts';
 import {workspace} from '../src/application/workspace.ts';
 import {createMediaFiles} from '../src/infrastructure/media-files.ts';
 import {createApp} from '../src/server/app.ts';
-import {png,webp,mp4} from './fixtures/media.ts';
+import {png,webp,mp4,webm,jpeg} from './fixtures/media.ts';
 import {limits,byteRange} from '../src/domain/media.ts';
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 async function* stream(bytes:Buffer){yield bytes.subarray(0,7);yield bytes.subarray(7);}
@@ -108,4 +108,14 @@ test('HTTP binary upload, private media cookie, byte range, invalid origin and p
 test('range parsing supports suffix/open end and rejects multiple or invalid ranges',()=>{
  assert.deepEqual(byteRange('bytes=-10',100),{start:90,end:99});assert.deepEqual(byteRange('bytes=90-',100),{start:90,end:99});assert.deepEqual(byteRange('bytes=0-999',100),{start:0,end:99});
  for(const value of ['bytes=100-','bytes=0-1,3-5','bytes=10-2','bytes=-0','items=0-1'])assert.throws(()=>byteRange(value,100),/range/i);
+});
+
+test('all five supported signatures accept actual synthetic fixtures and preserve exact bytes',async()=>{
+ const x=await setup();try{
+  for(const [bytes,mime] of [[png,'image/png'],[jpeg,'image/jpeg'],[webp,'image/webp'],[mp4,'video/mp4'],[webm,'video/webm']] as const){
+   const a=await x.media.import(x.p,'sample.bin',stream(bytes));
+   assert.equal(a.mime,mime);assert.equal(a.sha256,digest(bytes));assert.deepEqual(readFileSync((await x.media.open(x.p,a.id)).path),bytes);
+  }
+  assert.equal(x.w.listAssets(x.p).length,5);
+ }finally{x.cleanup();}
 });
