@@ -8,7 +8,7 @@ function packet(input:HandoffInput){
  const settings=JSON.parse(String(input.draft.settings_json));
  delete settings.referenceAssetIds;
  const refs=input.references.length?'\n\nREFERENCE MANIFEST (quoted metadata; manually attach originals in Google, availability not verified)\n'+JSON.stringify(input.references):'';
- return contextText(input.instructions,input.history,prompt,{...settings,referenceManifest:refs||undefined},input.total);
+ return contextText(input.instructions,input.history,prompt,settings,input.total,refs);
 }
 export function workspace(store:WorkspaceStore){
  return {...store,

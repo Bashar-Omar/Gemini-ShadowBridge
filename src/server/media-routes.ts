@@ -14,6 +14,7 @@ export function mediaRoutes(app:FastifyInstance,store:WorkspaceStore,files:Await
  app.post(base,{bodyLimit:limits.video},async r=>{
   const q=s.assetUpload.parse(r.query);
   if(r.headers['content-type']!=='application/octet-stream')throw new DomainError('INVALID_MEDIA','Upload raw file bytes.',415);
+  if(r.headers['content-encoding']&&r.headers['content-encoding']!=='identity')throw new DomainError('INVALID_MEDIA','Encoded upload bodies are not supported.',415);
   if(Number(r.headers['content-length'])>limits.video)throw new DomainError('FILE_TOO_LARGE','File exceeds the local limit.',413);
   return {data:await files.import(ids(r).projectId,q.filename,r.body as AsyncIterable<Uint8Array>,q.jobId)};
  });
@@ -23,7 +24,7 @@ export function mediaRoutes(app:FastifyInstance,store:WorkspaceStore,files:Await
   const download=(r.query as {download?:string}).download==='1';
   reply.header('Content-Disposition',(download?'attachment':'inline')+'; filename="'+asset.filename+'"');
   let range;
-  try{range=byteRange(r.headers.range,asset.bytes);}catch(e){reply.header('Content-Range','bytes */'+asset.bytes);throw e;}
+  try{range=byteRange(r.headers.range,asset.bytes);}catch(e){reply.header('Content-Range','bytes */'+asset.bytes).type('application/json');throw e;}
   if(range)reply.code(206).header('Content-Range','bytes '+range.start+'-'+range.end+'/'+asset.bytes).header('Content-Length',String(range.end-range.start+1));
   else reply.header('Content-Length',String(asset.bytes));
   return reply.send(createReadStream(path,range??{}));
