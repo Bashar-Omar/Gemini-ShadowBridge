@@ -77,3 +77,31 @@ test('video settings enforce documented duration/ratio and restricted initial re
  assert.deepEqual(omniSettings({operation:'video'}),{type:'video',aspect_ratio:'9:16',duration:'3s',resolution:'360p'});
  for(const bad of [{operation:'text'},{operation:'video',durationSeconds:16},{operation:'video',aspectRatio:'1:1'},{operation:'video',resolution:'4k'},{operation:'video',modelLabel:'veo'}])assert.throws(()=>omniSettings(bad));
 });
+
+test('429 structured quota classification and payment error never store raw upstream text',async()=>{
+ for(const [response,status,code] of [
+  [{error:{message:'SECRET-DONT-STORE',details:[{'@type':'type.googleapis.com/google.rpc.QuotaFailure',violations:[{quotaValue:'0'}]}]}},429,'HTTP_429_ZERO_QUOTA'],
+  [{error:{details:[{'@type':'type.googleapis.com/google.rpc.QuotaFailure',violations:[{quotaMetric:'generate_content_free_tier_requests'}]}]}},429,'HTTP_429_FREE_TIER'],
+  [{error:{message:'SECRET-DONT-STORE'}},402,'HTTP_402']
+ ] as const){
+  const x=await setup();try{
+   const exec=executeOmni(x.w,x.media,'synthetic-key',async()=>json(response,status));
+   const r=await exec.execute(x.jid,'start');assert.equal(r.apiRun?.status,'failed');assert.equal(r.apiRun?.error_code,code);assert.ok(!JSON.stringify(r).includes('SECRET-DONT-STORE'));
+  }finally{x.cleanup();}
+ }
+});
+test('UI connection is session-only, protected, never echoes the key and disconnects without a network call',async()=>{
+ const x=await setup();const app=createApp(x.w,{port:4317,dist:'dist',media:x.media});const host='127.0.0.1:4317',origin='http://'+host;
+ try{
+  const s=await app.inject({url:'/api/v1/session',headers:{host}});
+  const headers={host,origin,'x-shadowbridge-session':s.json().data.token};
+  const key='synthetic_local_key_123456789';
+  const url='/api/v1/developer-api/key';
+  assert.equal((await app.inject({method:'PUT',url,headers:{host,origin},payload:{key}})).statusCode,401);
+  assert.equal((await app.inject({method:'PUT',url,headers:{...headers,origin:'https://evil.example'},payload:{key}})).statusCode,403);
+  const r=await app.inject({method:'PUT',url,headers,payload:{key}});assert.equal(r.statusCode,200);assert.deepEqual(r.json().data,{configured:true,verified:false});assert.ok(!r.body.includes(key));
+  assert.equal((await app.inject({url:'/api/v1/developer-api',headers})).json().data.configured,true);
+  assert.equal((await app.inject({method:'DELETE',url,headers})).json().data.configured,false);
+  assert.equal((await app.inject({url:'/api/v1/developer-api',headers})).json().data.configured,false);
+ }finally{await app.close();x.cleanup();}
+});

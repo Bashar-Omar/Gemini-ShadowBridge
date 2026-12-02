@@ -8,16 +8,19 @@ import {DomainError} from '../domain/rules.ts';
 import * as s from '../shared/schemas.ts';
 import {ZodError} from 'zod';
 import {z} from 'zod';
-import type {executeOmni} from '../application/execute-omni.ts';
+import {executeOmni} from '../application/execute-omni.ts';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
 export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>}){
  const app=Fastify({logger:false,bodyLimit:128*1024,requestTimeout:300000,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
+ let omni=options.omni;let apiActive=false;
  app.addHook('onRequest',async(req,reply)=>{
   reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-  if(req.headers.host!==host||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
+  // Only the public app shell may be opened by a cross-site top-level navigation.
+  const shellNavigation=req.method==='GET'&&req.url.split('?')[0]==='/'&&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document'&&!req.headers.origin;
+  if(req.headers.host!==host||(!shellNavigation&&req.headers['sec-fetch-site']==='cross-site')||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
   if(req.url.startsWith('/api/v1/')&&req.url!=='/api/v1/health'&&req.url!=='/api/v1/session'){
    const mediaRead=(req.method==='GET'||req.method==='HEAD')&&req.url.startsWith('/api/v1/media/');
    const cookie=mediaRead&&req.headers['sec-fetch-site']==='same-origin'?req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith('sb_media='))?.slice(9):undefined;
@@ -32,16 +35,28 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  return reply.code(status).send({error:{code:domain?e.code:validation?'VALIDATION_ERROR':status===500?'INTERNAL_ERROR':'REQUEST_ERROR',message:domain?e.message:validation?'Invalid request data.':status===500?'Local operation failed.':'Request rejected.',requestId:req.id,retryable:false}});
  });
  const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
- app.get(p+'/developer-api',()=>wrap({configured:!!options.omni,model:'gemini-omni-1.2-flash',billing:'separate'}));
+ app.get(p+'/developer-api',()=>wrap({configured:!!omni,model:'gemini-omni-1.2-flash',billing:'separate'}));
+ app.put(p+'/developer-api/key',r=>{
+  if(apiActive)throw new DomainError('API_BUSY','Wait for the current request before changing the connection.',409);
+  if(!options.media)throw new DomainError('API_NOT_CONFIGURED','Media storage unavailable.',503);
+  const x=z.object({key:z.string().trim().min(20).max(256).regex(/^[A-Za-z0-9_-]+$/)}).strict().parse(r.body);
+  omni=executeOmni(service,options.media,x.key);
+  return wrap({configured:true,verified:false});
+ });
+ app.delete(p+'/developer-api/key',()=>{
+  if(apiActive)throw new DomainError('API_BUSY','Wait for the current request before disconnecting.',409);
+  omni=undefined;return wrap({configured:false});
+ });
  app.post(p+'/chats/:id/api-jobs',r=>{
-  if(!options.omni)throw new DomainError('API_NOT_CONFIGURED','Set GEMINI_API_KEY locally before preparing a developer API job.',503);
+  if(!omni)throw new DomainError('API_NOT_CONFIGURED','Open Settings and configure a Developer API connection first.',503);
   const x=z.object({draftVersion:z.number().int().nonnegative(),idempotencyKey:s.id}).strict().parse(r.body);
   return wrap(service.prepareApiJob(id(r),x));
  });
  app.post(p+'/jobs/:id/api-execute',async r=>{
-  if(!options.omni)throw new DomainError('API_NOT_CONFIGURED','Set GEMINI_API_KEY locally.',503);
+  if(!omni)throw new DomainError('API_NOT_CONFIGURED','Open Settings and configure a Developer API connection first.',503);
   const x=z.discriminatedUnion('action',[z.object({action:z.literal('start'),acceptBilling:z.literal(true)}).strict(),z.object({action:z.literal('check')}).strict()]).parse(r.body);
-  return wrap(await options.omni.execute(id(r),x.action));
+  if(apiActive)throw new DomainError('API_BUSY','One API request at a time.',409);
+  apiActive=true;try{return wrap(await omni.execute(id(r),x.action));}finally{apiActive=false;}
  });
  app.get(p+'/health',()=>wrap({status:'ok'}));
  app.get(p+'/session',(_r,reply)=>{reply.header('Set-Cookie','sb_media='+token+'; HttpOnly; SameSite=Strict; Path=/api/v1/media/');return wrap({token});});

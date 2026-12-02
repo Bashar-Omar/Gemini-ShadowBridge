@@ -50,9 +50,9 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
     store.beginApi(jobId,fingerprint);
     try{await consume(jobId,projectId,await provider.create({model:omniModel,input:parts,response_format:settings,store:true}));}
     catch(e){
-     const code=e instanceof ProviderHttpError?'HTTP_'+e.status:'OUTCOME_OR_IMPORT_UNKNOWN';
+     const code=e instanceof ProviderHttpError?e.code:'OUTCOME_OR_IMPORT_UNKNOWN';
      // Rejections are terminal. A timeout/5xx/invalid reply may have been accepted and billed.
-     const rejected=e instanceof ProviderHttpError&&[400,401,403,404,422,429].includes(e.status);
+     const rejected=e instanceof ProviderHttpError&&[400,401,402,403,404,422,429].includes(e.status);
      store.updateApi(jobId,{status:rejected?'failed':'unknown',errorCode:code});
     }
    }
