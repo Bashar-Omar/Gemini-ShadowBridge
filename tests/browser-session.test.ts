@@ -44,6 +44,9 @@ test('browser endpoints authenticate and bind launch to explicit account/job, ne
  w.observeQuota(a,{status:'exhausted'});
  assert.equal((await open('/api/v1/jobs/'+jid+'/open-browser')).statusCode,429);
  w.editAccount(a,{disabled:true});assert.equal((await open('/api/v1/accounts/'+a+'/open')).statusCode,422);
+ w.editAccount(a,{disabled:false});w.observeQuota(a,{status:'available'});w.actOnJob(jid,'resume');
+ const chat=w.chats(p).find(item=>item.id===c)!;w.editChat(c,{archived:true,version:Number(chat.version)});
+ assert.equal((await open('/api/v1/jobs/'+jid+'/open-browser')).statusCode,422);
  assert.equal(calls.length,2);
  }finally{await app.close();db.close();}
 });

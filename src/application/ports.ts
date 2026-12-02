@@ -20,6 +20,7 @@ export interface WorkspaceStore {
  chats(id:string):Row[];
  createChat(id:string,title:string):Row;
  editChat(id:string,input:ChatEdit):Row;
+ assertChatActive(id:string):void;
  thread(id:string):{messages:Row[];draft:Row};
  saveDraft(id:string,input:DraftEdit):Row;
  appendMessage(id:string,role:'user'|'assistant',content:string):Row;

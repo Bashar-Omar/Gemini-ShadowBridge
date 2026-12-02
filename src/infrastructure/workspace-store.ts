@@ -107,6 +107,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  });},
  listJobs(id:string){chat(id);return all('SELECT j.*,ar.status AS api_status FROM jobs j LEFT JOIN api_runs ar ON ar.job_id=j.id WHERE j.chat_id=? ORDER BY j.created_at DESC,j.rowid DESC LIMIT 50',id);},
  getJob(id:string){return jobDetail(id);},
+ assertChatActive(id:string){chat(id,true);},
  actOnJob(id:string,action:JobAction,content?:string){return tx(()=>{
   const job=jobDetail(id).job,accountId=String(job.account_id),chatId=String(job.chat_id);
   chat(chatId,true);

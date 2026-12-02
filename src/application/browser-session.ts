@@ -18,7 +18,9 @@ export function browserSession(store:WorkspaceStore,launcher:BrowserLauncher){
   async openAccount(id:string){const a=account(id);return launcher.open(id,a.surface);},
   async openRequest(id:string){
    const {job,apiRun}=store.getJob(id);
+   if(job.state==='blocked_quota'&&!apiRun)throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Verify availability on the same account before submitting.',429);
    if(apiRun||!['prepared','user_submitted','needs_reconciliation'].includes(String(job.state)))throw new DomainError('BROWSER_WORKFLOW','This request cannot open a subscription session.');
+   store.assertChatActive(String(job.chat_id));
    const aid=String(job.account_id),a=account(aid);
    if(job.state==='prepared'&&a.quota==='exhausted')throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Verify availability on the same account before submitting.',429);
    if(job.surface!==a.surface)throw new DomainError('BROWSER_WORKFLOW','Account app no longer matches the saved request.');
