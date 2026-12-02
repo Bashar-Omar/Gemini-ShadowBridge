@@ -26,4 +26,4 @@ export const jobAction=z.discriminatedUnion('action',[
 
 export const assetReview=z.object({review:z.enum(['unreviewed','approved','rejected']).optional(),note:z.string().max(500).optional(),archived:z.boolean().optional()}).strict();
 export const assetUpload=z.object({filename:z.string().min(1).max(255),jobId:id.optional()}).strict();
-export const assetList=z.object({before:z.string().datetime().optional()}).strict();
+export const assetList=z.object({before:id.optional()}).strict();

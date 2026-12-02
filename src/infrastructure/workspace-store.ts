@@ -67,7 +67,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  chats(id:string){project(id);return all('SELECT * FROM chats WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT 100',id);},
  createChat(id:string,title:string){return tx(()=>{project(id,true);const cid=randomUUID(),t=now();run('INSERT INTO chats(id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?)',cid,id,title,t,t);run('INSERT INTO drafts(chat_id,updated_at) VALUES(?,?)',cid,t);return chat(cid);});},
  editChat(id:string,input:{title?:string;archived?:boolean;version:number}){return tx(()=>{const c=chat(id);project(String(c.project_id),true);version(c,input.version);const archived=input.archived===undefined?c.archived_at:input.archived?now():null;run('UPDATE chats SET title=?,archived_at=?,updated_at=?,version=version+1 WHERE id=?',input.title??String(c.title),archived as string|null,now(),id);return chat(id);});},
- thread(id:string){chat(id);return {messages:all('SELECT * FROM messages WHERE chat_id=? ORDER BY sequence DESC LIMIT 100',id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
+ thread(id:string){chat(id);return {messages:all('SELECT m.*,(SELECT a.id FROM assets a WHERE a.job_id=m.job_id AND m.role='assistant') AS media_asset_id FROM messages m WHERE m.chat_id=? ORDER BY m.sequence DESC LIMIT 100',id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
  saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{const c=chat(id,true);references(String(c.project_id),input.settings);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
  appendMessage(id:string,role:'user'|'assistant',content:string){return tx(()=>{chat(id,true);return addMessage(id,role,content);});},
  accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a ORDER BY a.created_at,a.id LIMIT 100'),
@@ -118,7 +118,11 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   change(job,next,action==='report_failed'?String(content??'User reported failure'):action);
   return jobDetail(id);
  });},
- listAssets(projectId:string,before?:string){project(projectId);return all(assetQuery+' WHERE a.project_id=?'+(before?' AND a.created_at<?':'')+' ORDER BY a.created_at DESC,a.id DESC LIMIT 100',...([projectId,...(before?[before]:[])])) as AssetRecord[];},
+ listAssets(projectId:string,before?:string){
+  project(projectId);
+  const cursor=before?asset(projectId,before):null;
+  return all(assetQuery+' WHERE a.project_id=?'+(cursor?' AND (a.created_at<? OR (a.created_at=? AND a.id<?))':'')+' ORDER BY a.created_at DESC,a.id DESC LIMIT 100',...([projectId,...(cursor?[cursor.created_at,cursor.created_at,cursor.id]:[])])) as AssetRecord[];
+ },
  getAsset(projectId:string,id:string){return asset(projectId,id);},
  getBlob(hash:string){return one('SELECT sha256,bytes,mime FROM asset_blobs WHERE sha256=?',hash) as MediaBlob|undefined;},
  storageBytes(){return Number(one('SELECT COALESCE(SUM(bytes),0) AS n FROM asset_blobs')?.n);},

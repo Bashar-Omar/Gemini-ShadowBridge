@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {mkdir,lstat,open,readdir,unlink,rename} from 'node:fs/promises';
 import {join} from 'node:path';
+import {inspectContainer} from './media-inspection.ts';
 import {DomainError} from '../domain/rules.ts';
 import {identifyMedia,kind,limits,safeFilename} from '../domain/media.ts';
 import type {MediaBlob} from '../domain/media.ts';
@@ -51,8 +52,10 @@ export async function createMediaFiles(root:string,store:WorkspaceStore,caps=lim
     }finally{await fd.close();}
     const mime=identifyMedia(head,tail,size);
     if(kind(mime)==='image'&&size>caps.image)throw new DomainError('FILE_TOO_LARGE','Image exceeds the local image limit.',413);
+    await inspectContainer(temp,mime,size);
     sha=hash.digest('hex');const blob={sha256:sha,bytes:size,mime};
     const known=store.getBlob(sha);
+    if(known&&(known.bytes!==blob.bytes||known.mime!==blob.mime))throw new DomainError('STORAGE_CONFLICT','Stored blob metadata mismatch.',409);
     if(known){await verifyBlob(blob);}
     else{
      if(store.storageBytes()+size>caps.total)throw new DomainError('STORAGE_LIMIT','Local media quota would be exceeded.',413);
