@@ -50,3 +50,6 @@ A separate launcher probes a fixed loopback URL with bounded response size, no r
 
 ## Round 12 — official video output transport
 Omni 1.2 Flash supports URI delivery for video output. The adapter accepts only constrained Google Files resource names/URLs, reconstructs fixed-origin metadata/download requests, sends the key only to that origin, rejects redirects, and streams validated output through the existing size/signature/container/hash checked media pipeline. No external URI is stored or opened by the UI. FILE_PROCESSING stays pending; known interaction GET can recover using the documented inline response, capped at existing JSON size. Provider POST rejection and subsequent retrieval errors have separate handling so retrieval HTTP 403/429 cannot incorrectly classify an already accepted generation as rejected. Large inline recovery beyond the cap and redirects remain limitations. No live provider call made.
+
+## Round 13 decision gate
+Provider authorization, model capability and cost entitlement must all be proven independently before activating a generation route. Do not infer any from a Google sign-in, model metadata or a paid consumer subscription. Preserve the existing account-neutral conversation and job-bound provider identity. See provider-feasibility.md.

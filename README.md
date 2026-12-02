@@ -73,3 +73,6 @@ Hostinger can serve the static React/Vite UI, but the current same-origin applic
 
 ## Round 12 — official generation integration
 Direct Developer API is the recommended proof-of-concept path when the owner accepts separate usage billing. Settings includes links for checking project/tier, billing, spend caps and limits; Check models remains metadata-only. Start with one deliberately authorized low-cost live test; no automated paid test or credential collection. Video dispatch requests documented URI delivery; a generated Google Files resource is validated, queried and streamed into the existing local media store. No arbitrary URL/redirect is followed. A processing file remains pending, and a retrieval error is an unknown/recoverable outcome, not a rejected generation. The original interaction ID is preserved, with documented inline response fallback on subsequent GET. This does not implement consumer subscription access. No schema/dependency change.
+
+## Round 13 — zero-additional-spend feasibility
+See [provider feasibility](docs/provider-feasibility.md). No runtime changes. Free-tier text eligibility does not establish consumer subscription media access; the core media integration remains blocked. Existing Round 12 adapter retained. No new spend authorized.
