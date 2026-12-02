@@ -63,6 +63,16 @@ function App(){
   const page=await api<{messages:Message[];hasOlder:boolean}>('/chats/'+chatId+'/messages?before='+before);
   setOlder(items=>[...page.messages,...items.filter(m=>!page.messages.some(x=>x.id===m.id))]);setOlderMore(page.hasOlder);
  }
+ async function refreshThread(){
+  const next=await api<Thread>('/chats/'+chatId+'/thread');
+  if(olderMore!==null&&thread){
+   const first=next.messages[0]?.sequence,last=thread.messages.at(-1)?.sequence;
+   if(first!==undefined&&last!==undefined&&first<=last+1){
+    setOlder(items=>Array.from(new Map([...items,...thread.messages].filter(m=>m.sequence<first).map(m=>[m.id,m])).values()).sort((a,b)=>a.sequence-b.sequence));
+   }else{setOlder([]);setOlderMore(null);}
+  }
+  setThread(next);
+ }
  async function inspectContinuity(){setContinuity(await api<Continuity>('/chats/'+chatId+'/continuity'));}
  useEffect(()=>{setOlder([]);setOlderMore(null);setContinuity(null);},[chatId]);
  async function refreshJobs(id=chatId){if(!id)return;setJobs(await api<Job[]>('/chats/'+id+'/jobs'));}
@@ -74,7 +84,7 @@ function App(){
   await refreshAssets();
   if(attach&&asset.archived_at)throw new Error('This file already exists as an archived reference. Restore it in Media first.');
   if(attach)setSettings(s=>({...s,referenceAssetIds:[...new Set([...(s.referenceAssetIds??[]),asset.id])].slice(0,8)}));
-  if(jobId){setDetail(await api<JobDetail>('/jobs/'+jobId));await refreshJobs();setThread(await api<Thread>('/chats/'+chatId+'/thread'));}
+  if(jobId){setDetail(await api<JobDetail>('/jobs/'+jobId));await refreshJobs();await refreshThread();}
   setNotice('Saved original: '+asset.filename);
  }
  async function attachFiles(files:File[]){
@@ -98,7 +108,7 @@ function App(){
   if(requestKey.current?.identity!==identity)requestKey.current={identity,key:crypto.randomUUID()};
   const next=await api<JobDetail>('/chats/'+chatId+(direct?'/api-jobs':'/jobs'),'POST',{...(direct?{}:{accountId}),draftVersion:draft.version,idempotencyKey:requestKey.current.key,reuseActive:true});
   requestKey.current=null;setDetail(next);
-  setThread(await api<Thread>('/chats/'+chatId+'/thread'));await refreshJobs();
+  await refreshThread();await refreshJobs();
   if(!quiet)setNotice(direct?'API '+next.job.operation+' prepared. Review the saved request before spending.':next.job.state==='blocked_quota'?'Job saved and paused.':'Manual job prepared and saved.');
   return next;
  }
@@ -118,7 +128,7 @@ function App(){
    setNotice('');
    if(next.apiRun?.status!=='ready')return;
    const result=await api<JobDetail>('/jobs/'+jid+'/api-execute','POST',{action:'start',acceptBilling:true});
-   setDetail(result);await refreshJobs();await refreshAssets();setThread(await api<Thread>('/chats/'+chatId+'/thread'));
+   setDetail(result);await refreshJobs();await refreshAssets();await refreshThread();
   }finally{setSending(false);}
  }
   async function openAccount(id:string){
@@ -135,13 +145,13 @@ function App(){
  async function apiExecute(action:'start'|'check'){
   if(!detail)return;
   const next=await api<JobDetail>('/jobs/'+detail.job.id+'/api-execute','POST',action==='start'?{action,acceptBilling:true}:{action});
-  setDetail(next);await refreshJobs();await refreshAssets();setThread(await api<Thread>('/chats/'+chatId+'/thread'));
+  setDetail(next);await refreshJobs();await refreshAssets();await refreshThread();
   if(action==='start'||next.apiRun?.status!=='pending')setNotice(next.apiRun?.status==='completed'?'API '+next.job.operation+' saved locally.':'API status: '+next.apiRun?.status);
  }
  async function jobAction(input:JobAction){
   if(!detail)return;
   const next=await api<JobDetail>('/jobs/'+detail.job.id+'/actions','POST',input);
-  setDetail(next);await refreshJobs();setThread(await api<Thread>('/chats/'+chatId+'/thread'));
+  setDetail(next);await refreshJobs();await refreshThread();
  }
  useEffect(()=>{void action(async()=>{await Promise.all([refreshProjects(),refreshAccounts(),api<{configured:boolean}>('/developer-api').then(x=>setApiConfigured(x.configured)),api<{available:boolean;browser:string|null}>('/browser').then(setBrowser)]);});},[]);
  useEffect(()=>{const run=detail?.apiRun,jid=detail?.job.id;
@@ -151,7 +161,7 @@ function App(){
   const pollKey=jid+':'+run.status,count=pollCounts.current.get(pollKey)??0;if(count>=20)return;
   const timer=window.setTimeout(()=>{
    if(actionLock.current)return;pollCounts.current.set(pollKey,count+1);
-   void action(async()=>{if(remote){await apiExecute('check');return;}const next=await api<JobDetail>('/jobs/'+jid);setDetail(next);await refreshJobs();await refreshAssets();setThread(await api<Thread>('/chats/'+chatId+'/thread'));});
+   void action(async()=>{if(remote){await apiExecute('check');return;}const next=await api<JobDetail>('/jobs/'+jid);setDetail(next);await refreshJobs();await refreshAssets();await refreshThread();});
   },5000);
   return()=>window.clearTimeout(timer);
  },[view,busy,locked,apiConfigured,detail]);
@@ -217,7 +227,7 @@ function App(){
    {activeRequest&&<p className="muted composer-status">Finish the existing request before sending another message.</p>}
    </section><p className="composer-hint">Enter to send · Shift + Enter for a new line. <button className="text-button" onClick={()=>navTo('accounts')}>Settings</button></p>
    <details className="notes"><summary>Advanced composer</summary><p className="muted">Manual browser requests are optional and never run from Send. They require generation in Google and importing the actual result.</p><label className="muted">Manual account</label><select aria-label="Account alias" value={accountId} disabled={locked||busy} onChange={e=>setAccountId(e.target.value)}><option value="">Google account</option>{accounts.filter(a=>!a.disabled_at).map(a=><option key={a.id} value={a.id}>{a.display_name} · {a.surface}</option>)}</select><div className="inline wrap"><button disabled={busy||locked} onClick={()=>void action(async()=>{await saveDraft();setNotice('Draft saved locally.');})}>Save draft</button><button disabled={busy||locked||instructionsDirty||!accounts.some(a=>a.id===accountId&&!a.disabled_at)||!text.trim()} onClick={()=>void action(async()=>{await prepareJob();setAdvanced(true);})}>Prepare for Google ↑</button>{apiConfigured&&<button disabled={busy||locked||instructionsDirty||!text.trim()} onClick={()=>void action(async()=>{await prepareJob(true);setAdvanced(true);})}>Prepare direct API {settings.operation??'text'}</button>}</div></details>
-   <details className="notes"><summary>Conversation notes</summary><div className="inline wrap"><button disabled={busy||locked||!text.trim()} onClick={()=>void action(async()=>{await saveDraft();await api('/chats/'+chatId+'/messages','POST',{role:'user',content:text});setThread(await api<Thread>('/chats/'+chatId+'/thread'));setNotice('Prompt recorded locally.');})}>Record prompt</button></div><label htmlFor="reply">Manual conversation note</label><textarea id="reply" rows={3} dir="auto" maxLength={10000} disabled={locked||busy} value={reply} onChange={e=>setReply(e.target.value)}/><button disabled={busy||locked||!reply.trim()} onClick={()=>void action(async()=>{await api('/chats/'+chatId+'/messages','POST',{role:'assistant',content:reply});setReply('');setThread(await api<Thread>('/chats/'+chatId+'/thread'));setNotice('Reply saved.');})}>Save reply note</button></details>
+   <details className="notes"><summary>Conversation notes</summary><div className="inline wrap"><button disabled={busy||locked||!text.trim()} onClick={()=>void action(async()=>{await saveDraft();await api('/chats/'+chatId+'/messages','POST',{role:'user',content:text});await refreshThread();setNotice('Prompt recorded locally.');})}>Record prompt</button></div><label htmlFor="reply">Manual conversation note</label><textarea id="reply" rows={3} dir="auto" maxLength={10000} disabled={locked||busy} value={reply} onChange={e=>setReply(e.target.value)}/><button disabled={busy||locked||!reply.trim()} onClick={()=>void action(async()=>{await api('/chats/'+chatId+'/messages','POST',{role:'assistant',content:reply});setReply('');await refreshThread();setNotice('Reply saved.');})}>Save reply note</button></details>
   </div>
  </div>}
  </main>

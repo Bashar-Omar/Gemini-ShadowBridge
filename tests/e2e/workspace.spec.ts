@@ -312,3 +312,26 @@ test('quick return: multi-file references, one active request, reload and explic
  await page.getByRole('button',{name:'Start next prompt'}).click();
  await expect(page.getByLabel(/Prompt draft/)).toHaveValue('');
 });
+
+test('saved conversation continuity works without a generation connection or browser launch',async({page})=>{
+ const w=workspace(createWorkspaceStore(db)),p=w.createProject('Continuity project','Keep exact label'),c=w.createChat(String(p.id),'Continuity scene'),cid=String(c.id);
+ for(let i=1;i<=105;i++)w.appendMessage(cid,i%2?'user':'assistant','Saved turn '+i);
+ w.saveDraft(cid,{text:'Continue this creative scene',settings:{operation:'image'},version:0});
+ const before=apiCalls,launches=browserCalls.length;
+ await page.goto('/');
+ await page.getByRole('button',{name:'Continuity project',exact:true}).click();
+ await page.getByRole('button',{name:'Continuity scene',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('Saved turn 105',{exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('Saved turn 1',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Load earlier messages'}).click();
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('Saved turn 1',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Load earlier messages'})).toHaveCount(0);
+ await page.getByRole('button',{name:'View saved context'}).click();
+ await expect(page.getByLabel('Saved context snapshot')).toHaveValue(/Keep exact label/);
+ await expect(page.getByLabel('Saved context snapshot')).toHaveValue(/Continue this creative scene/);
+ await expect(page.getByLabel('Saved context snapshot')).toHaveValue(/Saved turn 105/);
+ await expect(page.getByText(/93 older turns omitted/)).toBeVisible();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Saved conversation context'})).toHaveCount(0);
+ expect(apiCalls).toBe(before);expect(browserCalls.length).toBe(launches);expect(w.listJobs(cid)).toHaveLength(0);
+});
