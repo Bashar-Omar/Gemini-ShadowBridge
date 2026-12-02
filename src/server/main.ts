@@ -5,6 +5,7 @@ import {createWorkspaceStore} from '../infrastructure/workspace-store.ts';
 import {workspace} from '../application/workspace.ts';
 import {createMediaFiles} from '../infrastructure/media-files.ts';
 import {executeOmni} from '../application/execute-omni.ts';
+import {createChromeLauncher} from '../infrastructure/chrome-launcher.ts';
 import {createApp} from './app.ts';
 const dir=dataDirectory();const unlock=lockDirectory(dir);
 let db:ReturnType<typeof openDatabase>|undefined;
@@ -17,7 +18,7 @@ try{
  const service=workspace(createWorkspaceStore(db));service.recoverJobs();
  const media=await createMediaFiles(join(dir,'media'),service);
  const key=process.env.GEMINI_API_KEY?.trim();
- app=createApp(service,{port:4317,dist:resolve('dist'),media,omni:key?executeOmni(service,media,key):undefined});
+ app=createApp(service,{port:4317,dist:resolve('dist'),media,browser:createChromeLauncher(join(dir,'browser-profiles')),omni:key?executeOmni(service,media,key):undefined});
  await app.listen({host:'127.0.0.1',port:4317});
  process.once('SIGINT',()=>{void stop();});process.once('SIGTERM',()=>{void stop();});
  console.log('Gemini ShadowBridge: http://127.0.0.1:4317');

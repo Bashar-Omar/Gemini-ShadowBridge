@@ -8,10 +8,12 @@ import {DomainError} from '../domain/rules.ts';
 import * as s from '../shared/schemas.ts';
 import {ZodError} from 'zod';
 import {z} from 'zod';
+import {browserSession} from '../application/browser-session.ts';
+import type {BrowserLauncher} from '../application/browser-session.ts';
 import {executeOmni} from '../application/execute-omni.ts';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
-export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>}){
+export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>;browser?:BrowserLauncher}){
  const app=Fastify({logger:false,bodyLimit:128*1024,requestTimeout:300000,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
@@ -35,6 +37,18 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  return reply.code(status).send({error:{code:domain?e.code:validation?'VALIDATION_ERROR':status===500?'INTERNAL_ERROR':'REQUEST_ERROR',message:domain?e.message:validation?'Invalid request data.':status===500?'Local operation failed.':'Request rejected.',requestId:req.id,retryable:false}});
  });
  const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
+ const browser=options.browser?browserSession(service,options.browser):undefined;
+ app.get(p+'/browser',async()=>wrap(browser?await browser.status():{available:false,browser:null}));
+ app.post(p+'/accounts/:id/open',async r=>{
+  z.object({}).strict().parse(r.body);
+  if(!browser)throw new DomainError('BROWSER_UNAVAILABLE','Open Google manually in your browser.',503);
+  return wrap(await browser.openAccount(id(r)));
+ });
+ app.post(p+'/jobs/:id/open-browser',async r=>{
+  z.object({}).strict().parse(r.body);
+  if(!browser)throw new DomainError('BROWSER_UNAVAILABLE','Open Google manually in your browser.',503);
+  return wrap(await browser.openRequest(id(r)));
+ });
  app.get(p+'/developer-api',()=>wrap({configured:!!omni,model:'gemini-omni-1.2-flash',billing:'separate'}));
  app.put(p+'/developer-api/key',r=>{
   if(apiActive)throw new DomainError('API_BUSY','Wait for the current request before changing the connection.',409);
