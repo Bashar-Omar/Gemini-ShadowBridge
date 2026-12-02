@@ -20,7 +20,7 @@ test('upgrade existing migration 002 database without altering original data',()
  assert.equal(db.prepare('SELECT text FROM drafts WHERE chat_id=?').get('c')?.text,'Existing draft');
  assert.equal(db.prepare('SELECT content FROM context_packets WHERE id=?').get('packet')?.content,'Old packet');
  assert.equal(db.prepare('SELECT manifest_json FROM context_packets WHERE id=?').get('packet')?.manifest_json,'[]');
- assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()?.n,3);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get()?.n,4);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

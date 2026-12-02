@@ -7,9 +7,11 @@ import type {workspace} from '../application/workspace.ts';
 import {DomainError} from '../domain/rules.ts';
 import * as s from '../shared/schemas.ts';
 import {ZodError} from 'zod';
+import {z} from 'zod';
+import type {executeOmni} from '../application/execute-omni.ts';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
-export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>}){
+export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>}){
  const app=Fastify({logger:false,bodyLimit:128*1024,requestTimeout:300000,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
@@ -30,6 +32,17 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  return reply.code(status).send({error:{code:domain?e.code:validation?'VALIDATION_ERROR':status===500?'INTERNAL_ERROR':'REQUEST_ERROR',message:domain?e.message:validation?'Invalid request data.':status===500?'Local operation failed.':'Request rejected.',requestId:req.id,retryable:false}});
  });
  const p='/api/v1',wrap=(data:unknown)=>({data}),id=(req:FastifyRequest)=>s.id.parse((req.params as {id?:string}).id);
+ app.get(p+'/developer-api',()=>wrap({configured:!!options.omni,model:'gemini-omni-1.2-flash',billing:'separate'}));
+ app.post(p+'/chats/:id/api-jobs',r=>{
+  if(!options.omni)throw new DomainError('API_NOT_CONFIGURED','Set GEMINI_API_KEY locally before preparing a developer API job.',503);
+  const x=z.object({draftVersion:z.number().int().nonnegative(),idempotencyKey:s.id}).strict().parse(r.body);
+  return wrap(service.prepareApiJob(id(r),x));
+ });
+ app.post(p+'/jobs/:id/api-execute',async r=>{
+  if(!options.omni)throw new DomainError('API_NOT_CONFIGURED','Set GEMINI_API_KEY locally.',503);
+  const x=z.discriminatedUnion('action',[z.object({action:z.literal('start'),acceptBilling:z.literal(true)}).strict(),z.object({action:z.literal('check')}).strict()]).parse(r.body);
+  return wrap(await options.omni.execute(id(r),x.action));
+ });
  app.get(p+'/health',()=>wrap({status:'ok'}));
  app.get(p+'/session',(_r,reply)=>{reply.header('Set-Cookie','sb_media='+token+'; HttpOnly; SameSite=Strict; Path=/api/v1/media/');return wrap({token});});
  if(options.media)mediaRoutes(app,service,options.media);

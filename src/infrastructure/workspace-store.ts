@@ -1,6 +1,8 @@
 import {randomUUID,createHash} from 'node:crypto';
 import type {DatabaseSync,SQLInputValue} from 'node:sqlite';
 import {DomainError} from '../domain/rules.ts';
+import {omniModel} from '../domain/omni.ts';
+import type {ApiRunPublic} from '../domain/omni.ts';
 import {kind} from '../domain/media.ts';
 import type {AssetRecord,MediaBlob,ReferenceSnapshot} from '../domain/media.ts';
 import type {Surface} from '../domain/rules.ts';
@@ -31,10 +33,13 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
     return {id:a.id,filename:a.filename,sha256:a.sha256,mime:a.mime,review:a.review,note:a.note};
   });
  }
- function validateImport(projectId:string,jobId?:string){
+ function validateImport(projectId:string,jobId?:string,source:'manual'|'api'='manual'){
   project(projectId,true);
   if(!jobId)return;
   const job=requireRow(one('SELECT j.*,c.project_id,c.archived_at FROM jobs j JOIN chats c ON j.chat_id=c.id WHERE j.id=? AND c.project_id=?',jobId,projectId));
+  const apiRun=one('SELECT status FROM api_runs WHERE job_id=?',jobId);
+  if((source==='api')!==!!apiRun)throw new DomainError('IMPORT_SOURCE','Use the correct execution workflow.');
+  if(apiRun&&!['dispatching','pending','unknown','completed'].includes(String(apiRun.status)))throw new DomainError('INVALID_TRANSITION','API run is not eligible for result import.');
   if(job.archived_at)throw new DomainError('ARCHIVED','Restore the chat first.');
   if(job.operation==='text'||!['user_submitted','needs_reconciliation','succeeded'].includes(String(job.state)))throw new DomainError('INVALID_TRANSITION','Only submitted or reconciling media jobs accept media.');
  }
@@ -50,7 +55,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  function change(job:Row,next:JobState,reason:string){run('UPDATE jobs SET state=?,updated_at=? WHERE id=?',next,now(),String(job.id));event(String(job.id),String(job.state),next,reason);}
  function jobDetail(id:string){
   const job=requireRow(one('SELECT * FROM jobs WHERE id=?',id));
-  return {job,packet:requireRow(one('SELECT * FROM context_packets WHERE id=?',String(job.context_packet_id))),events:all('SELECT * FROM job_events WHERE job_id=? ORDER BY rowid',id),assets:all(assetQuery+' WHERE a.job_id=?',id) as AssetRecord[]};
+  return {job,packet:requireRow(one('SELECT * FROM context_packets WHERE id=?',String(job.context_packet_id))),events:all('SELECT * FROM job_events WHERE job_id=? ORDER BY rowid',id),assets:all(assetQuery+' WHERE a.job_id=?',id) as AssetRecord[],apiRun:(one('SELECT model,status,interaction_id,error_code FROM api_runs WHERE job_id=?',id)??null) as ApiRunPublic|null};
  }
  function addMessage(id:string,role:'user'|'assistant',content:string,jobId?:string,accountId?:string,source='manual_note'){
   const seq=Number(one('SELECT COALESCE(MAX(sequence),0)+1 AS next FROM messages WHERE chat_id=?',id)?.next),mid=randomUUID(),t=now();
@@ -70,11 +75,11 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  thread(id:string){chat(id);return {messages:all("SELECT m.*,(SELECT a.id FROM assets a WHERE a.job_id=m.job_id AND m.role='assistant') AS media_asset_id FROM messages m WHERE m.chat_id=? ORDER BY m.sequence DESC LIMIT 100",id).reverse(),draft:requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id))};},
  saveDraft(id:string,input:{text:string;settings:Record<string,unknown>;version:number}){return tx(()=>{const c=chat(id,true);references(String(c.project_id),input.settings);const old=requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));version(old,input.version);run('UPDATE drafts SET text=?,settings_json=?,version=version+1,updated_at=? WHERE chat_id=?',input.text,JSON.stringify(input.settings),now(),id);return requireRow(one('SELECT * FROM drafts WHERE chat_id=?',id));});},
  appendMessage(id:string,role:'user'|'assistant',content:string){return tx(()=>{chat(id,true);return addMessage(id,role,content);});},
- accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a ORDER BY a.created_at,a.id LIMIT 100'),
+ accounts:()=>all('SELECT a.*,(SELECT status FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_status,(SELECT observed_at FROM quota_observations q WHERE q.account_id=a.id ORDER BY observed_at DESC,rowid DESC LIMIT 1) AS quota_observed_at FROM accounts a WHERE a.api_only=0 ORDER BY a.created_at,a.id LIMIT 100'),
  createAccount(name:string,surface:Surface,profileLabel?:string){const id=randomUUID(),t=now();run('INSERT INTO accounts(id,display_name,surface,profile_label,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,name,surface,profileLabel??null,t,t);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));},
- editAccount(id:string,input:{displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean}){return tx(()=>{const a=requireRow(one('SELECT * FROM accounts WHERE id=?',id));run('UPDATE accounts SET display_name=?,profile_label=?,confirmation=?,disabled_at=?,updated_at=? WHERE id=?',input.displayName??String(a.display_name),input.profileLabel??(a.profile_label as string|null),input.confirmed===undefined?String(a.confirmation):input.confirmed?'user_confirmed':'unconfirmed',input.disabled===undefined?(a.disabled_at as string|null):input.disabled?now():null,now(),id);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));});},
+ editAccount(id:string,input:{displayName?:string;profileLabel?:string;confirmed?:boolean;disabled?:boolean}){return tx(()=>{const a=requireRow(one('SELECT * FROM accounts WHERE id=?',id));if(a.api_only)throw new DomainError('API_ACCOUNT','Developer API alias is managed separately.');run('UPDATE accounts SET display_name=?,profile_label=?,confirmation=?,disabled_at=?,updated_at=? WHERE id=?',input.displayName??String(a.display_name),input.profileLabel??(a.profile_label as string|null),input.confirmed===undefined?String(a.confirmation):input.confirmed?'user_confirmed':'unconfirmed',input.disabled===undefined?(a.disabled_at as string|null):input.disabled?now():null,now(),id);return requireRow(one('SELECT * FROM accounts WHERE id=?',id));});},
  observeQuota(id:string,input:{status:'unknown'|'available'|'exhausted';remaining?:number;unit?:string}){return tx(()=>{
-  account(id);const qid=randomUUID();
+  if(account(id).api_only)throw new DomainError('API_ACCOUNT','Developer API quota is not consumer quota.');const qid=randomUUID();
   run('INSERT INTO quota_observations VALUES(?,?,?,?,?,?,?)',qid,id,input.status,input.remaining??null,input.unit??null,now(),'manual');
   if(input.status==='exhausted')for(const job of all("SELECT * FROM jobs WHERE account_id=? AND state='prepared'",id))change(job,'blocked_quota','User recorded exhausted quota');
   return requireRow(one('SELECT * FROM quota_observations WHERE id=?',qid));
@@ -95,15 +100,21 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   run('UPDATE context_packets SET manifest_json=? WHERE id=?',JSON.stringify(snap.references),pid);
   for(const ref of snap.references)run('INSERT INTO packet_assets VALUES(?,?,?)',pid,ref.id,ref.sha256);
   run('INSERT INTO jobs(id,chat_id,account_id,account_label,surface,context_packet_id,mode,operation,prompt,settings_json,draft_version,state,idempotency_key,request_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',jid,id,input.accountId,String(snap.account.display_name),String(snap.account.surface),pid,'manual_google',settings.operation??'text',String(snap.draft.text),String(snap.draft.settings_json),input.draftVersion,planned.state,input.idempotencyKey,requestHash,t,t);
-  event(jid,null,planned.state,planned.state==='blocked_quota'?'Recorded quota exhausted':'Manual context prepared');
+  if(snap.account.api_only)run('INSERT INTO api_runs(job_id,model,status,created_at,updated_at) VALUES(?,?,?,?,?)',jid,omniModel,'ready',t,t);
+  event(jid,null,planned.state,snap.account.api_only?'Developer API context prepared (no submission)':planned.state==='blocked_quota'?'Recorded quota exhausted':'Manual context prepared');
   addMessage(id,'user',String(snap.draft.text),jid,input.accountId,'handoff');
   return jobDetail(jid);
  });},
- listJobs(id:string){chat(id);return all('SELECT * FROM jobs WHERE chat_id=? ORDER BY created_at DESC,rowid DESC LIMIT 50',id);},
+ listJobs(id:string){chat(id);return all('SELECT j.*,ar.status AS api_status FROM jobs j LEFT JOIN api_runs ar ON ar.job_id=j.id WHERE j.chat_id=? ORDER BY j.created_at DESC,j.rowid DESC LIMIT 50',id);},
  getJob(id:string){return jobDetail(id);},
  actOnJob(id:string,action:JobAction,content?:string){return tx(()=>{
   const job=jobDetail(id).job,accountId=String(job.account_id),chatId=String(job.chat_id);
   chat(chatId,true);
+  const apiRun=one('SELECT status FROM api_runs WHERE job_id=?',id);
+  if(apiRun){
+   if(action==='cancel'&&apiRun.status==='ready'&&job.state==='prepared'){run("UPDATE api_runs SET status='cancelled',updated_at=? WHERE job_id=?",now(),id);change(job,'cancelled','Unsubmitted developer API job cancelled');return jobDetail(id);}
+   throw new DomainError('API_WORKFLOW','Use developer API controls for this job.');
+  }
   if(action==='import_text'&&job.state==='succeeded'){
    const old=one("SELECT content FROM messages WHERE job_id=? AND role='assistant'",id);
    if(old?.content===content)return jobDetail(id);
@@ -128,8 +139,8 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  storageBytes(){return Number(one('SELECT COALESCE(SUM(bytes),0) AS n FROM asset_blobs')?.n);},
  assetHashes(){return all('SELECT sha256 FROM asset_blobs').map(r=>String(r.sha256));},
  validateImport,
- commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string){return tx(()=>{
-  validateImport(projectId,jobId);
+ commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string,source:'manual'|'api'='manual'){return tx(()=>{
+  validateImport(projectId,jobId,source);
   const job=jobId?jobDetail(jobId).job:undefined;
   if(job&&kind(blob.mime)!==job.operation)throw new DomainError('WRONG_MEDIA_KIND','File type does not match job operation.');
   const old=jobId?one(assetQuery+' WHERE a.job_id=?',jobId):one(assetQuery+" WHERE a.project_id=? AND a.sha256=? AND a.role='reference'",projectId,blob.sha256);
@@ -142,8 +153,9 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   run('INSERT INTO assets(id,project_id,sha256,filename,role,job_id,account_id,created_at) VALUES(?,?,?,?,?,?,?,?)',aid,projectId,blob.sha256,filename,jobId?'output':'reference',jobId??null,job?String(job.account_id):null,now());
   if(job&&jobId){
    // Existing source CHECK remains unchanged: asset provenance lives in assets and linked job.
-   addMessage(String(job.chat_id),'assistant','Imported media: '+filename+' (asset '+aid+')',jobId,String(job.account_id),'imported_text');
-   change(job,'succeeded','User-imported media signature and hash validated');
+   addMessage(String(job.chat_id),'assistant',(source==='api'?'Generated via Gemini Developer API: ':'Imported media: ')+filename+' (asset '+aid+')',jobId,String(job.account_id),'imported_text');
+   if(source==='api')run("UPDATE api_runs SET status='completed',error_code=NULL,updated_at=? WHERE job_id=?",now(),jobId);
+   change(job,'succeeded',source==='api'?'Developer API result signature and hash validated':'User-imported media signature and hash validated');
   }
   return asset(projectId,aid);
  });},
@@ -152,7 +164,33 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   run('UPDATE assets SET review=?,note=?,archived_at=? WHERE id=?',input.review??a.review,input.note??a.note,input.archived===undefined?a.archived_at:input.archived?now():null,assetId);
   return asset(projectId,assetId);
  });},
+ developerAccount(){return tx(()=>{
+  const old=one('SELECT * FROM accounts WHERE api_only=1');if(old)return old;
+  const id=randomUUID(),t=now();run("INSERT INTO accounts(id,display_name,surface,created_at,updated_at,api_only) VALUES(?,?,'gemini',?,?,1)",id,'Gemini Developer API (separate billing)',t,t);return account(id);
+ });},
+ apiRunInternal(jobId:string){
+  const detail=jobDetail(jobId),c=chat(String(detail.job.chat_id),true);
+  const ar=requireRow(one('SELECT key_fingerprint FROM api_runs WHERE job_id=?',jobId));
+  return {detail,projectId:String(c.project_id),fingerprint:ar.key_fingerprint as string|null};
+ },
+ beginApi(jobId:string,fingerprint:string){return tx(()=>{
+  const job=jobDetail(jobId).job;chat(String(job.chat_id),true);
+  const ar=requireRow(one('SELECT * FROM api_runs WHERE job_id=?',jobId));
+  if(ar.status!=='ready'||job.state!=='prepared')throw new DomainError('ALREADY_DISPATCHED','This request has already been dispatched or cancelled. No second generation will be sent.',409);
+  run("UPDATE api_runs SET status='dispatching',key_fingerprint=?,updated_at=? WHERE job_id=?",fingerprint,now(),jobId);
+  change(job,'user_submitted','Developer API dispatch recorded before network request (not manual submission)');
+ });},
+ updateApi(jobId:string,input:{status:'pending'|'unknown'|'failed';interactionId?:string;errorCode?:string}){return tx(()=>{
+  const job=jobDetail(jobId).job,ar=requireRow(one('SELECT * FROM api_runs WHERE job_id=?',jobId));
+  if(!['dispatching','pending','unknown'].includes(String(ar.status)))throw new DomainError('INVALID_TRANSITION','API job is not active.');
+  if(ar.interaction_id&&input.interactionId&&ar.interaction_id!==input.interactionId)throw new DomainError('API_ID_CONFLICT','Unexpected interaction ID.',409);
+  run('UPDATE api_runs SET status=?,interaction_id=COALESCE(interaction_id,?),error_code=?,updated_at=? WHERE job_id=?',input.status,input.interactionId??null,input.errorCode??null,now(),jobId);
+  const target=input.status==='failed'?'failed':input.status==='unknown'?'needs_reconciliation':'user_submitted';
+  if(job.state!==target)change(job,target,'Developer API '+input.status+(input.errorCode?' ('+input.errorCode+')':''));
+ });},
  recoverJobs(){return tx(()=>{
+  run("UPDATE api_runs SET status='unknown',error_code='RESTART_BEFORE_ID',updated_at=? WHERE status='dispatching' AND interaction_id IS NULL",now());
+  run("UPDATE api_runs SET status='pending',updated_at=? WHERE status='dispatching' AND interaction_id IS NOT NULL",now());
   const pending=all("SELECT * FROM jobs WHERE state='user_submitted'");
   for(const job of pending)change(job,'needs_reconciliation','Restart: external outcome is not known');
   return pending.length;
