@@ -16,7 +16,7 @@ export function mediaRoutes(app:FastifyInstance,store:WorkspaceStore,files:Await
   if(r.headers['content-type']!=='application/octet-stream')throw new DomainError('INVALID_MEDIA','Upload raw file bytes.',415);
   if(r.headers['content-encoding']&&r.headers['content-encoding']!=='identity')throw new DomainError('INVALID_MEDIA','Encoded upload bodies are not supported.',415);
   if(Number(r.headers['content-length'])>limits.video)throw new DomainError('FILE_TOO_LARGE','File exceeds the local limit.',413);
-  return {data:await files.import(ids(r).projectId,q.filename,r.body as AsyncIterable<Uint8Array>,q.jobId)};
+  return {data:await files.import(ids(r).projectId,q.filename,r.body as AsyncIterable<Uint8Array>,q.jobId,'manual',q.confirmedIdentity==='true'?true:undefined)};
  });
  app.get('/api/v1/media/:id/:assetId',async(r,reply)=>{
   const {projectId,assetId}=ids(r),{asset,path}=await files.open(projectId,assetId);

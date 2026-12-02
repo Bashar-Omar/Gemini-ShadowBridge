@@ -32,7 +32,7 @@ export interface WorkspaceStore {
  createJob(id:string,input:JobCreate,plan:(snapshot:HandoffInput)=>PacketPlan):JobDetail;
  listJobs(id:string):Row[];
  getJob(id:string):JobDetail;
- actOnJob(id:string,action:import('../domain/jobs.ts').JobAction,content?:string):JobDetail;
+ actOnJob(id:string,action:import('../domain/jobs.ts').JobAction,content?:string,confirmedIdentity?:true):JobDetail;
  recoverJobs():number;
  developerAccount():Row;
  apiRunInternal(jobId:string):{detail:JobDetail;projectId:string;fingerprint:string|null};
@@ -43,7 +43,7 @@ export interface WorkspaceStore {
  getBlob(hash:string):MediaBlob|undefined;
  storageBytes():number;
  assetHashes():string[];
- validateImport(projectId:string,jobId?:string,source?:'manual'|'api'):void;
- commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string,source?:'manual'|'api'):AssetRecord;
+ validateImport(projectId:string,jobId?:string,source?:'manual'|'api',confirmedIdentity?:true):void;
+ commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string,source?:'manual'|'api',confirmedIdentity?:true):AssetRecord;
  reviewAsset(projectId:string,assetId:string,input:{review?:AssetRecord['review'];note?:string;archived?:boolean}):AssetRecord;
 }

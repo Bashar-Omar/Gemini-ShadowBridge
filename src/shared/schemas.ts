@@ -20,10 +20,10 @@ export const jobAction=z.discriminatedUnion('action',[
  z.object({action:z.literal('mark_submitted'),confirmedIdentity:z.literal(true)}).strict(),
  z.object({action:z.literal('resume')}).strict(),
  z.object({action:z.literal('cancel')}).strict(),
- z.object({action:z.literal('import_text'),content:z.string().trim().min(1).max(10000)}).strict(),
+ z.object({action:z.literal('import_text'),content:z.string().trim().min(1).max(10000),confirmedIdentity:z.literal(true).optional()}).strict(),
  z.object({action:z.literal('report_failed'),content:z.string().trim().min(1).max(500)}).strict()
 ]);
 
 export const assetReview=z.object({review:z.enum(['unreviewed','approved','rejected']).optional(),note:z.string().max(500).optional(),archived:z.boolean().optional()}).strict();
-export const assetUpload=z.object({filename:z.string().min(1).max(255),jobId:id.optional()}).strict();
+export const assetUpload=z.object({filename:z.string().min(1).max(255),jobId:id.optional(),confirmedIdentity:z.literal('true').optional()}).strict().refine(q=>!q.confirmedIdentity||!!q.jobId,'Result confirmation requires jobId');
 export const assetList=z.object({before:id.optional()}).strict();

@@ -94,7 +94,7 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
  app.get(p+'/chats/:id/jobs',r=>wrap(service.listJobs(id(r))));
  app.post(p+'/chats/:id/jobs',r=>wrap(service.prepareJob(id(r),s.jobCreate.parse(r.body))));
  app.get(p+'/jobs/:id',r=>wrap(service.getJob(id(r))));
- app.post(p+'/jobs/:id/actions',r=>{const x=s.jobAction.parse(r.body);return wrap(service.actOnJob(id(r),x.action,'content' in x?x.content:undefined));});
+ app.post(p+'/jobs/:id/actions',r=>{const x=s.jobAction.parse(r.body);return wrap(service.actOnJob(id(r),x.action,'content' in x?x.content:undefined,x.action==='import_text'?x.confirmedIdentity:undefined));});
  app.get('/',async(_r,reply)=>reply.type('text/html; charset=utf-8').send(await readFile(join(options.dist,'index.html'))));
  app.get('/assets/:filename',async(r,reply)=>{
  const filename=(r.params as {filename:string}).filename;

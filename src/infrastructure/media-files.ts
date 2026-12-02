@@ -32,8 +32,8 @@ export async function createMediaFiles(root:string,store:WorkspaceStore,caps=lim
   return path;
  }
  return {
-  async import(projectId:string,filename:string,stream:AsyncIterable<Uint8Array>,jobId?:string,source:'manual'|'api'='manual'){
-   store.validateImport(projectId,jobId,source);
+  async import(projectId:string,filename:string,stream:AsyncIterable<Uint8Array>,jobId?:string,source:'manual'|'api'='manual',confirmedIdentity?:true){
+   store.validateImport(projectId,jobId,source,confirmedIdentity);
    if(busy)throw new DomainError('IMPORT_BUSY','Another import is active. Try again after it finishes.',409);
    busy=true;const temp=join(staging,randomUUID()+'.part');let published:string|undefined;let sha:string|undefined;
    try{
@@ -62,7 +62,7 @@ export async function createMediaFiles(root:string,store:WorkspaceStore,caps=lim
      const dest=pathFor(sha);if(await statOrNull(dest))throw new DomainError('STORAGE_CONFLICT','Unexpected media path. Restart to reconcile.',409);
      await rename(temp,dest);published=dest;
     }
-    return store.commitAsset(projectId,blob,safeFilename(filename,mime),jobId,source);
+    return store.commitAsset(projectId,blob,safeFilename(filename,mime),jobId,source,confirmedIdentity);
    }finally{
     try{if(published&&sha&&!store.getBlob(sha))await unlink(published);await unlink(temp).catch(e=>{if(!missing(e))throw e;});}finally{busy=false;}
    }

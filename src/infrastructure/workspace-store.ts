@@ -33,15 +33,24 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
     return {id:a.id,filename:a.filename,sha256:a.sha256,mime:a.mime,review:a.review,note:a.note};
   });
  }
- function validateImport(projectId:string,jobId?:string,source:'manual'|'api'='manual'){
+ function allowAttestedSubmission(job:Row,confirmedIdentity?:true){
+  if(confirmedIdentity!==true||job.state!=='prepared')return false;
+  const aid=String(job.account_id);
+  if(account(aid).disabled_at)throw new DomainError('ACCOUNT_DISABLED','Enable the original account before confirming submission.');
+  if(quota(aid)?.status==='exhausted')throw new DomainError('QUOTA_BLOCKED','Recorded quota is exhausted. Verify availability on the original account.',429);
+  return true;
+ }
+ function validateImport(projectId:string,jobId?:string,source:'manual'|'api'='manual',confirmedIdentity?:true){
   project(projectId,true);
-  if(!jobId)return;
+  if(!jobId){if(confirmedIdentity)throw new DomainError('INVALID_IMPORT','Result confirmation requires a request.');return;}
   const job=requireRow(one('SELECT j.*,c.project_id,c.archived_at FROM jobs j JOIN chats c ON j.chat_id=c.id WHERE j.id=? AND c.project_id=?',jobId,projectId));
   const apiRun=one('SELECT status FROM api_runs WHERE job_id=?',jobId);
   if((source==='api')!==!!apiRun)throw new DomainError('IMPORT_SOURCE','Use the correct execution workflow.');
   if(apiRun&&!['dispatching','pending','unknown','completed'].includes(String(apiRun.status)))throw new DomainError('INVALID_TRANSITION','API run is not eligible for result import.');
   if(job.archived_at)throw new DomainError('ARCHIVED','Restore the chat first.');
-  if(job.operation==='text'||!['user_submitted','needs_reconciliation','succeeded'].includes(String(job.state)))throw new DomainError('INVALID_TRANSITION','Only submitted or reconciling media jobs accept media.');
+  if(confirmedIdentity&&source==='api')throw new DomainError('IMPORT_SOURCE','API results cannot be manually confirmed.');
+  const attested=source==='manual'&&allowAttestedSubmission(job,confirmedIdentity);
+  if(job.operation==='text'||(!attested&&!['user_submitted','needs_reconciliation','succeeded'].includes(String(job.state))))throw new DomainError('INVALID_TRANSITION','Only submitted or reconciling media jobs accept media.');
  }
  function snapshot(id:string,accountId:string):HandoffInput{
   const c=chat(id,true),a=account(accountId);
@@ -108,7 +117,7 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  listJobs(id:string){chat(id);return all('SELECT j.*,ar.status AS api_status FROM jobs j LEFT JOIN api_runs ar ON ar.job_id=j.id WHERE j.chat_id=? ORDER BY j.created_at DESC,j.rowid DESC LIMIT 50',id);},
  getJob(id:string){return jobDetail(id);},
  assertChatActive(id:string){chat(id,true);},
- actOnJob(id:string,action:JobAction,content?:string){return tx(()=>{
+ actOnJob(id:string,action:JobAction,content?:string,confirmedIdentity?:true){return tx(()=>{
   const job=jobDetail(id).job,accountId=String(job.account_id),chatId=String(job.chat_id);
   chat(chatId,true);
   const apiRun=one('SELECT status FROM api_runs WHERE job_id=?',id);
@@ -122,6 +131,12 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
    throw new DomainError('IDEMPOTENCY_CONFLICT','A different result is already recorded.',409);
   }
   if(action==='mark_submitted'&&job.state==='user_submitted')return jobDetail(id);
+  if(action==='import_text'&&allowAttestedSubmission(job,confirmedIdentity)){
+   if(job.operation!=='text')throw new DomainError('MEDIA_REQUIRED','Image and video jobs require a validated media import.');
+   if(!content?.trim())throw new DomainError('EMPTY_RESULT','A text result is required.');
+   change(job,'user_submitted','User confirmed actual submission and original account when importing result');
+   job.state='user_submitted';
+  }
   const next=nextJobState(job.state as JobState,action,{quota:quota(accountId)?.status,disabled:!!account(accountId).disabled_at,operation:job.operation});
   if(action==='import_text'){
    if(!content?.trim())throw new DomainError('EMPTY_RESULT','A text result is required.');
@@ -140,8 +155,8 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
  storageBytes(){return Number(one('SELECT COALESCE(SUM(bytes),0) AS n FROM asset_blobs')?.n);},
  assetHashes(){return all('SELECT sha256 FROM asset_blobs').map(r=>String(r.sha256));},
  validateImport,
- commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string,source:'manual'|'api'='manual'){return tx(()=>{
-  validateImport(projectId,jobId,source);
+ commitAsset(projectId:string,blob:MediaBlob,filename:string,jobId?:string,source:'manual'|'api'='manual',confirmedIdentity?:true){return tx(()=>{
+  validateImport(projectId,jobId,source,confirmedIdentity);
   const job=jobId?jobDetail(jobId).job:undefined;
   if(job&&kind(blob.mime)!==job.operation)throw new DomainError('WRONG_MEDIA_KIND','File type does not match job operation.');
   const old=jobId?one(assetQuery+' WHERE a.job_id=?',jobId):one(assetQuery+" WHERE a.project_id=? AND a.sha256=? AND a.role='reference'",projectId,blob.sha256);
@@ -153,6 +168,10 @@ export function createWorkspaceStore(db:DatabaseSync):WorkspaceStore{
   const aid=randomUUID();
   run('INSERT INTO assets(id,project_id,sha256,filename,role,job_id,account_id,created_at) VALUES(?,?,?,?,?,?,?,?)',aid,projectId,blob.sha256,filename,jobId?'output':'reference',jobId??null,job?String(job.account_id):null,now());
   if(job&&jobId){
+   if(source==='manual'&&allowAttestedSubmission(job,confirmedIdentity)){
+    change(job,'user_submitted','User confirmed actual submission and original account when importing result');
+    job.state='user_submitted';
+   }
    // Existing source CHECK remains unchanged: asset provenance lives in assets and linked job.
    addMessage(String(job.chat_id),'assistant',(source==='api'?'Generated via Gemini Developer API: ':'Imported media: ')+filename+' (asset '+aid+')',jobId,String(job.account_id),'imported_text');
    if(source==='api')run("UPDATE api_runs SET status='completed',error_code=NULL,updated_at=? WHERE job_id=?",now(),jobId);
