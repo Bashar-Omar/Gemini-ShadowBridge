@@ -10,6 +10,7 @@ export function mediaRoutes(app:FastifyInstance,store:WorkspaceStore,files:Await
  const base='/api/v1/projects/:id/assets';
  app.addContentTypeParser('application/octet-stream',function(_r,payload,done){done(null,payload);});
  app.get(base,r=>({data:store.listAssets(ids(r).projectId,s.assetList.parse(r.query).before)}));
+ app.get(base+'/:assetId',r=>{const {projectId,assetId}=ids(r);return {data:store.getAsset(projectId,assetId)};});
  app.patch(base+'/:assetId',r=>{const {projectId,assetId}=ids(r);return {data:store.reviewAsset(projectId,assetId,s.assetReview.parse(r.body))};});
  app.post(base,{bodyLimit:limits.video},async r=>{
   const q=s.assetUpload.parse(r.query);

@@ -1,0 +1,33 @@
+import {useEffect,useState} from 'react';
+import {api} from './api.ts';
+import {MediaPreview} from './MediaPanel.tsx';
+import type {Asset} from './media.ts';
+import type {Job,JobDetail,JobAction} from './JobPanel.tsx';
+
+export function ChatResult({projectId,assetId,cached}:{projectId:string;assetId:string;cached?:Asset}){
+ const [loaded,setLoaded]=useState<Asset|null>(null),[failed,setFailed]=useState(false);
+ useEffect(()=>{let current=true;if(!cached){api<Asset>('/projects/'+projectId+'/assets/'+assetId).then(a=>{if(current)setLoaded(a);}).catch(()=>{if(current)setFailed(true);});}return()=>{current=false;};},[projectId,assetId,cached]);
+ const asset=cached??(loaded?.id===assetId?loaded:null);
+ return asset?<MediaPreview key={asset.id} asset={asset}/>:<p className="muted">{failed?'Saved media unavailable.':'Loading saved media…'}</p>;
+}
+export function ChatRequestState({job,detail,busy,sending,onInspect,onCheck,onOpen,onCopy,onAction,onImport,locked,browserAvailable,accountDisabled,apiConfigured}:{job:Job;detail:JobDetail|null;busy:boolean;sending:boolean;onInspect:()=>void;onCheck:()=>void;onOpen:()=>void;onCopy:()=>void;onAction:(input:JobAction)=>void;onImport:(file:File,confirmed?:true)=>void;locked:boolean;browserAvailable:boolean;accountDisabled:boolean;apiConfigured:boolean}){
+ const [answer,setAnswer]=useState('');
+ const ar=detail?.apiRun,apiJob=!!(job.api_status||ar),status=ar?.status??job.api_status??job.state;
+ const pending=apiJob&&['ready','dispatching','pending','unknown'].includes(status);
+ const manualReady=!apiJob&&['prepared','user_submitted','needs_reconciliation'].includes(job.state);
+ const disabled=busy||locked;
+ return <div className="inline-request" aria-label="Assistant request status">
+ <div className="assistant-label"><span className="assistant-mark" aria-hidden="true">✦</span><strong>{apiJob?'Gemini':'Google browser'}</strong></div>
+ {apiJob&&pending&&<p role="status" className="muted">{sending?'Generating…':status==='ready'?'Not sent yet. Open advanced tools to submit this saved request.':status==='pending'?'Google is generating your result.':status==='dispatching'?'Request in progress. Do not resend.':'Result not confirmed. Check the existing request.'}</p>}
+ {apiJob&&status==='failed'&&<p role="alert" className="error">{ar?.error_code??'Generation failed.'} — Check your Google API project and limits before sending again.</p>}
+ {status==='cancelled'&&<p className="muted">Request cancelled.</p>}
+ {detail&&ar?.interaction_id&&['pending','unknown'].includes(status)&&<button disabled={disabled||!apiConfigured} onClick={onCheck}>Check result</button>}
+ {manualReady&&<p className="muted">Continue in your Google window, then bring the actual result back here.</p>}
+ {job.state==='blocked_quota'&&<p className="error">Account limit reached. Restore availability on this account first.</p>}
+ {!detail&&!['cancelled'].includes(status)&&<button className="quiet-button" disabled={busy} onClick={onInspect}>View request</button>}
+ {detail&&manualReady&&<><div className="inline wrap"><button disabled={busy} onClick={onCopy}>Copy prompt</button>{browserAvailable&&job.state==='prepared'&&<button disabled={disabled||accountDisabled} onClick={onOpen}>Open Google ↗</button>}{!browserAvailable&&<a href={job.surface==='flow'?'https://labs.google/fx/tools/flow':'https://gemini.google.com/'} target="_blank" rel="noopener noreferrer">Open Google ↗</a>}</div>
+ {job.operation==='text'?<><textarea aria-label="Paste actual Google answer" rows={3} dir="auto" maxLength={10000} value={answer} disabled={disabled} onChange={e=>setAnswer(e.target.value)} placeholder="Paste the actual answer from Google"/><button disabled={disabled||!answer.trim()||(job.state==='prepared'&&accountDisabled)} onClick={()=>onAction({action:'import_text',content:answer,...(job.state==='prepared'?{confirmedIdentity:true as const}:{})})}>Import actual answer from {job.account_label}</button></>:<label className="file-label">Import actual {job.operation} from {job.account_label}<input aria-label="Import actual Google media" type="file" accept={job.operation==='image'?'image/png,image/jpeg,image/webp':'video/mp4,video/webm'} disabled={disabled||(job.state==='prepared'&&accountDisabled)} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)onImport(file,job.state==='prepared'?true:undefined);}}/></label>}
+ <p className="muted">Importing confirms that you submitted this request yourself in Google with {job.account_label} and this is its actual result.</p></>}
+ {detail&&['prepared','blocked_quota'].includes(job.state)&&(!apiJob||status==='ready')&&<button className="quiet-button" disabled={disabled} onClick={()=>onAction({action:'cancel'})}>Cancel unsent request</button>}
+ </div>;
+}
