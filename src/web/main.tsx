@@ -31,6 +31,7 @@ function App(){
  const [jobs,setJobs]=useState<Job[]>([]);
  const [delivery,setDelivery]=useState<'browser'|'api'>('browser');
  const [sending,setSending]=useState(false);
+ const pollCounts=useRef(new Map<string,number>());
  const [advanced,setAdvanced]=useState(false);
  const endOfThread=useRef<HTMLDivElement>(null);
  const activeRequest=jobs.find(j=>['prepared','blocked_quota','user_submitted','needs_reconciliation'].includes(j.state));
@@ -49,7 +50,7 @@ function App(){
  async function refreshProjects(){setProjects(await api<Project[]>('/projects'));}
  async function refreshAccounts(){const items=await api<Account[]>('/accounts');setAccounts(items);setAccountId(old=>items.some(a=>a.id===old&&!a.disabled_at)?old:items.filter(a=>!a.disabled_at).length===1?items.find(a=>!a.disabled_at)!.id:'');}
  async function selectProject(id:string){if(id===projectId)return;if((dirty||instructionsDirty||reply.trim())&&!window.confirm('Discard unsaved changes?'))return;setReply('');setProjectId(id);setChatId('');setThread(null);setText('');setSettings({});setDetail(null);setChats([]);setJobs([]);setAssets([]);setMoreAssets(false);setInstructions(null);requestKey.current=null;const [cs,ins,media]=await Promise.all([api<Chat[]>('/projects/'+id+'/chats'),api<Instructions>('/projects/'+id+'/instructions'),api<Asset[]>('/projects/'+id+'/assets')]);setAssets(media);setMoreAssets(media.length===100);setChats(cs);setInstructions(ins);setSavedInstructions(ins.content);}
- async function selectChat(id:string){if(id===chatId)return;if((dirty||reply.trim())&&!window.confirm('Discard unsaved changes?'))return;setReply('');const [t,nextJobs]=await Promise.all([api<Thread>('/chats/'+id+'/thread'),api<Job[]>('/chats/'+id+'/jobs')]);setChatId(id);setJobs(nextJobs);requestKey.current=null;setThread(t);setText(t.draft.text);setSettings(JSON.parse(t.draft.settings_json));const unfinished=nextJobs.find(j=>['prepared','blocked_quota','user_submitted','needs_reconciliation'].includes(j.state));setDetail(unfinished?await api<JobDetail>('/jobs/'+unfinished.id):null);setAdvanced(false);}
+ async function selectChat(id:string){if(id===chatId)return;if((dirty||reply.trim())&&!window.confirm('Discard unsaved changes?'))return;setReply('');const [t,nextJobs]=await Promise.all([api<Thread>('/chats/'+id+'/thread'),api<Job[]>('/chats/'+id+'/jobs')]);setChatId(id);setJobs(nextJobs);requestKey.current=null;setThread(t);setText(t.draft.text);setSettings(JSON.parse(t.draft.settings_json));const unfinished=nextJobs.find(j=>['prepared','blocked_quota','user_submitted','needs_reconciliation'].includes(j.state));const latest=unfinished??nextJobs[0];setDetail(latest?await api<JobDetail>('/jobs/'+latest.id):null);setAdvanced(false);}
  async function saveDraft(){if(!thread)throw new Error('Select a chat.');if(!dirty)return thread.draft;const d=await api<Draft>('/chats/'+chatId+'/draft','PUT',{text,settings,version:thread.draft.version});setThread({...thread,draft:d});setSettings(JSON.parse(d.settings_json));return d;}
  async function refreshJobs(id=chatId){if(!id)return;setJobs(await api<Job[]>('/chats/'+id+'/jobs'));}
  async function refreshAssets(){const page=await api<Asset[]>('/projects/'+projectId+'/assets');setAssets(page);setMoreAssets(page.length===100);}
@@ -78,14 +79,14 @@ function App(){
   if(input.archived)setSettings(s=>({...s,referenceAssetIds:(s.referenceAssetIds??[]).filter(x=>x!==id)}));
  }
  function toggleReference(id:string){setSettings(s=>({...s,referenceAssetIds:(s.referenceAssetIds??[]).includes(id)?(s.referenceAssetIds??[]).filter(x=>x!==id):[...(s.referenceAssetIds??[]),id]}));}
- async function prepareJob(direct=false){
+ async function prepareJob(direct=false,quiet=false){
   const draft=await saveDraft();
   const identity=JSON.stringify([chatId,direct?'developer-api':accountId,draft.version]);
   if(requestKey.current?.identity!==identity)requestKey.current={identity,key:crypto.randomUUID()};
   const next=await api<JobDetail>('/chats/'+chatId+(direct?'/api-jobs':'/jobs'),'POST',{...(direct?{}:{accountId}),draftVersion:draft.version,idempotencyKey:requestKey.current.key,reuseActive:true});
   requestKey.current=null;setDetail(next);
   setThread(await api<Thread>('/chats/'+chatId+'/thread'));await refreshJobs();
-  setNotice(direct?'API '+next.job.operation+' prepared. Review the saved request before spending.':next.job.state==='blocked_quota'?'Job saved and paused.':'Manual job prepared and saved.');
+  if(!quiet)setNotice(direct?'API '+next.job.operation+' prepared. Review the saved request before spending.':next.job.state==='blocked_quota'?'Job saved and paused.':'Manual job prepared and saved.');
   return next;
  }
  async function sendMessage(){
@@ -93,12 +94,12 @@ function App(){
   setSending(true);setAdvanced(false);
   try{
    const direct=delivery==='api';
-   const next=await prepareJob(direct);
+   const next=await prepareJob(direct,true);
    const jid=next.job.id;
    // The persisted user turn is visible before any provider call. Clear only the saved draft
    // corresponding to this turn. A concurrent draft edit is never silently overwritten.
    const saved=await api<Thread>('/chats/'+chatId+'/thread');
-   if(saved.draft.text===next.job.prompt){
+   if(saved.draft.version===next.job.draft_version&&saved.draft.text===next.job.prompt){
     const cleared=await api<Draft>('/chats/'+chatId+'/draft','PUT',{text:'',settings:JSON.parse(saved.draft.settings_json),version:saved.draft.version});
     setThread({...saved,draft:cleared});setText('');setSettings(JSON.parse(cleared.settings_json));
    }
@@ -130,7 +131,7 @@ function App(){
   if(!detail)return;
   const next=await api<JobDetail>('/jobs/'+detail.job.id+'/api-execute','POST',action==='start'?{action,acceptBilling:true}:{action});
   setDetail(next);await refreshJobs();await refreshAssets();setThread(await api<Thread>('/chats/'+chatId+'/thread'));
-  setNotice(next.apiRun?.status==='completed'?'API '+next.job.operation+' saved locally.':'API status: '+next.apiRun?.status);
+  if(action==='start'||next.apiRun?.status!=='pending')setNotice(next.apiRun?.status==='completed'?'API '+next.job.operation+' saved locally.':'API status: '+next.apiRun?.status);
  }
  async function jobAction(input:JobAction){
   if(!detail)return;
@@ -138,7 +139,12 @@ function App(){
   setDetail(next);await refreshJobs();setThread(await api<Thread>('/chats/'+chatId+'/thread'));
  }
  useEffect(()=>{void action(async()=>{await Promise.all([refreshProjects(),refreshAccounts(),api<{configured:boolean}>('/developer-api').then(x=>setApiConfigured(x.configured)),api<{available:boolean;browser:string|null}>('/browser').then(setBrowser)]);});},[]);
- useEffect(()=>{if(view==='workspace'&&sending)endOfThread.current?.scrollIntoView({block:'end'});},[view,sending,thread?.messages.length,detail?.apiRun?.status]);
+ useEffect(()=>{const run=detail?.apiRun,jid=detail?.job.id;if(view!=='workspace'||busy||locked||!apiConfigured||!jid||run?.status!=='pending'||!run.interaction_id)return;
+  const count=pollCounts.current.get(jid)??0;if(count>=20)return;
+  const timer=window.setTimeout(()=>{if(actionLock.current)return;pollCounts.current.set(jid,count+1);void action(()=>apiExecute('check'));},5000);
+  return()=>window.clearTimeout(timer);
+ },[view,busy,locked,apiConfigured,detail]);
+ useEffect(()=>{if(view==='workspace'&&(sending||detail?.apiRun?.status==='completed'))endOfThread.current?.scrollIntoView({block:'end'});},[view,sending,thread?.messages.length,detail?.apiRun?.status]);
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty||instructionsDirty||reply.trim()){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty,instructionsDirty,reply]);
 
  async function newChat(){
@@ -179,7 +185,7 @@ function App(){
   <section className="thread" aria-label="Chat history">{thread.messages.length===0&&<div className="chat-empty"><span className="welcome-mark" aria-hidden="true">✦</span><h1>Start with an idea.</h1><p className="muted">Describe the image, video or answer you want.</p></div>}{thread.messages.map(m=>{
    const job=jobs.find(j=>j.id===m.job_id),selected=detail?.job.id===m.job_id?detail:null;
    return <div key={m.id} className="chat-turn"><article className={'message '+m.role}><small>{m.role==='user'?'You':m.media_asset_id?'Imported media result':m.job_id?'Assistant':'Assistant note'}</small>{m.media_asset_id?<ChatResult projectId={projectId} assetId={m.media_asset_id} cached={assets.find(a=>a.id===m.media_asset_id)??selected?.assets.find(a=>a.id===m.media_asset_id)}/>:<p dir="auto">{m.content}</p>}{m.role==='assistant'&&!m.media_asset_id&&<button className="quiet-button message-copy" onClick={()=>void action(async()=>{await navigator.clipboard.writeText(m.content);setNotice('Message copied.');})}>Copy</button>}</article>
-   {m.role==='user'&&job&&job.state!=='succeeded'&&<ChatRequestState job={job} detail={selected} busy={busy} sending={sending} onInspect={()=>void action(async()=>{setDetail(await api<JobDetail>('/jobs/'+job.id));})} onCheck={()=>void action(()=>apiExecute('check'))} onOpen={()=>void action(()=>openRequest(true))} onCopy={()=>void action(async()=>{if(selected){await navigator.clipboard.writeText(selected.packet.content);setNotice('Packet copied.');}})} onAction={input=>void action(()=>jobAction(input))} onImport={(file,confirmed)=>void action(()=>importMedia(file,job.id,false,confirmed))} locked={locked} browserAvailable={browser.available} accountDisabled={!!accounts.find(a=>a.id===job.account_id)?.disabled_at} apiConfigured={apiConfigured}/>}
+   {m.role==='user'&&job&&job.state!=='succeeded'&&<ChatRequestState job={job} detail={selected} busy={busy} sending={sending&&!!selected} onInspect={()=>void action(async()=>{setDetail(await api<JobDetail>('/jobs/'+job.id));})} onCheck={()=>void action(()=>apiExecute('check'))} onSendSaved={()=>void action(()=>apiExecute('start'))} onOpen={()=>void action(()=>openRequest(true))} onCopy={()=>void action(async()=>{if(selected){await navigator.clipboard.writeText(selected.packet.content);setNotice('Packet copied.');}})} onAction={input=>void action(()=>jobAction(input))} onImport={(file,confirmed)=>void action(()=>importMedia(file,job.id,false,confirmed))} locked={locked} browserAvailable={browser.available} accountDisabled={!!accounts.find(a=>a.id===job.account_id)?.disabled_at} apiConfigured={apiConfigured}/>}
    </div>;
   })}<div ref={endOfThread}/></section>
   {jobs.length>0&&<details className="advanced-requests" open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>Request history & advanced tools</summary>{jobs.length>0&&<JobPanel key={chatId+':'+(detail?.job.id??'none')} jobs={jobs} detail={detail} busy={busy} locked={locked} accountDisabled={!!accounts.find(a=>a.id===detail?.job.account_id)?.disabled_at} projectId={projectId} apiConfigured={apiConfigured} browserAvailable={browser.available} onOpenRequest={copy=>void action(()=>openRequest(copy))} onApiExecute={mode=>void action(()=>apiExecute(mode))} onMediaImport={(file,jobId,confirmed)=>void action(()=>importMedia(file,jobId,false,confirmed))} onSelect={id=>void action(async()=>{setDetail(await api<JobDetail>('/jobs/'+id));})} onAction={input=>void action(()=>jobAction(input))} onCopy={content=>void action(async()=>{await navigator.clipboard.writeText(content);setNotice('Packet copied.');})}/>}</details>}

@@ -9,7 +9,7 @@ import {createMediaFiles} from '../../src/infrastructure/media-files.ts';
 import {createApp} from '../../src/server/app.ts';
 import {executeOmni} from '../../src/application/execute-omni.ts';
 import {png,webm,mp4} from '../fixtures/media.ts';
-let apiCalls=0;const browserCalls:string[]=[];
+let apiCalls=0;let checks=0;const browserCalls:string[]=[];
 let dir:string,db:ReturnType<typeof openDatabase>,app:ReturnType<typeof createApp>;
 test.beforeAll(async()=>{
  dir=mkdtempSync(join(tmpdir(),'sb-browser-'));
@@ -17,9 +17,11 @@ test.beforeAll(async()=>{
  const media=await createMediaFiles(join(dir,'media'),service);
  const omni=executeOmni(service,media,'synthetic-ci-key',async(input,init)=>{
   if(init?.method==='GET'&&String(input).includes('/models/'))return new Response(JSON.stringify({name:'models/'+String(input).split('/').at(-1)}));
+  if(init?.method==='GET'&&String(input).endsWith('/v1_pending_chat')){checks++;return new Response(JSON.stringify({id:'v1_pending_chat',status:'completed',steps:[{type:'model_output',content:[{type:'text',text:'Inline recovered answer'}]}]}));}
   apiCalls++;expect(String(input)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');expect(init?.method).toBe('POST');
   const body=JSON.parse(String(init?.body));
-  if(body.model==='gemini-3.8-flash'||body.model==='gemini-nano-banana-2.1'){const text=body.model==='gemini-3.8-flash';expect(body.response_format.type).toBe(text?'text':'image');return new Response(JSON.stringify({id:text?'v1_browser_text':'v1_browser_image',status:'completed',steps:[{type:'model_output',content:[text?{type:'text',text:'Synthetic creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]}));}
+  if(body.input.some((p:{text?:string})=>p.text?.includes('One click pending test')))return new Response(JSON.stringify({id:'v1_pending_chat',status:'in_progress'}));
+  if(body.model==='gemini-3.8-flash'||body.model==='gemini-nano-banana-2.1'){const text=body.model==='gemini-3.8-flash';expect(body.response_format.type).toBe(text?'text':'image');return new Response(JSON.stringify({id:'v1_browser_'+apiCalls,status:'completed',steps:[{type:'model_output',content:[text?{type:'text',text:'Synthetic creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]}));}
   expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
   return new Response(JSON.stringify({id:'v1_browser_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]}),{status:200,headers:{'Content-Type':'application/json'}});
  });
@@ -66,6 +68,7 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  await page.getByLabel('Operation').selectOption('video');
  await page.getByLabel('Aspect ratio').selectOption('9:16');
  await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
+ await page.getByText('Advanced composer',{exact:true}).click();
  await page.getByRole('button',{name:'Prepare for Google'}).click();
  await expect(page.getByText('Manual job prepared and saved.')).toBeVisible();
  await page.getByText('Request details & references',{exact:true}).click();
@@ -90,6 +93,7 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  await page.getByRole('button',{name:'Synthetic campaign',exact:true}).click();
  await page.getByRole('button',{name:'Scene 01',exact:true}).click();
  await expect(page.getByText('Imported media result',{exact:true})).toBeVisible();
+ await page.getByText('Request history & advanced tools',{exact:true}).click();
  await page.getByText(/Previous requests \(/).click();
  await page.getByRole('button',{name:/video · Local test alias.*succeeded/i}).click();
  await expect(page.getByRole('heading',{name:'Imported result · scene.webm'})).toBeVisible();
@@ -120,6 +124,7 @@ test('real browser: direct API video preparation, explicit billing confirmation,
  await page.getByLabel('Aspect ratio').selectOption('9:16');
  await page.getByLabel('Duration seconds').fill('3');
  await page.getByLabel('Resolution').fill('360p');
+ await page.getByText('Advanced composer',{exact:true}).click();
  await page.getByRole('button',{name:'Prepare direct API video'}).click();
  await expect(page.getByText('API video prepared. Review the saved request before spending.')).toBeVisible();
  expect(apiCalls).toBe(before);
@@ -136,6 +141,7 @@ test('real browser: direct API video preparation, explicit billing confirmation,
  await page.reload();
  await page.getByRole('button',{name:'Direct API synthetic',exact:true}).click();
  await page.getByRole('button',{name:'API scene',exact:true}).click();
+ await page.getByText('Request history & advanced tools',{exact:true}).click();
  await page.getByText(/Previous requests \(/).click();
  await page.getByRole('button',{name:/video · Gemini Developer API.*completed/i}).click();
  await expect(page.getByRole('heading',{name:'video · completed'})).toBeVisible();
@@ -155,6 +161,7 @@ test('direct text and image in chat, metadata check never dispatches generation'
  await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Workspace/}).click();
  await page.getByRole('button',{name:'Start a new chat'}).click();
  await page.getByLabel(/Prompt draft/).fill('Write a creative concept.');
+ await page.getByText('Advanced composer',{exact:true}).click();
  await page.getByRole('button',{name:'Prepare direct API text'}).click();
  await expect(page.getByRole('heading',{name:'text · ready'})).toBeVisible();
  expect(apiCalls).toBe(before);
@@ -171,6 +178,28 @@ test('direct text and image in chat, metadata check never dispatches generation'
  await expect(page.getByRole('heading',{name:/API result · image-/})).toBeVisible();
  await expect(page.getByRole('heading',{name:'image · completed'})).toBeVisible();
  expect(apiCalls).toBe(before+2);
+});
+
+test('one-click direct chat: no modal, inline result, automatic GET recovery, empty composer',async({page})=>{
+ await page.goto('/');
+ const before=apiCalls,priorChecks=checks;
+ const dialogs:string[]=[];page.on('dialog',async d=>{dialogs.push(d.message());await d.dismiss();});
+ await page.getByRole('button',{name:'Start a new chat'}).click();
+ await page.getByLabel('Execution mode').selectOption('api');
+ await page.getByLabel(/Prompt draft/).fill('One click pending test');
+ await page.getByLabel(/Prompt draft/).press('Enter');
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('One click pending test',{exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Chat history'}).getByText('Inline recovered answer',{exact:true})).toBeVisible({timeout:20000});
+ await expect(page.getByLabel(/Prompt draft/)).toHaveValue('');
+ expect(apiCalls).toBe(before+1);expect(checks).toBe(priorChecks+1);expect(dialogs).toEqual([]);
+ await page.getByLabel('Operation').selectOption('image');
+ await page.getByLabel(/Prompt draft/).fill('Create a square picture');
+ await page.getByRole('button',{name:'Send (paid API)'}).click();
+ await expect(page.getByRole('region',{name:'Chat history'}).locator('img')).toBeVisible();
+ await expect(page.getByLabel(/Prompt draft/)).toHaveValue('');
+ expect(apiCalls).toBe(before+2);expect(dialogs).toEqual([]);
+ await expect(page.getByText('Request history & advanced tools',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Requests & results'})).not.toBeVisible();
 });
 
 test('chat-first onboarding: start without project setup, optional local API key and mobile navigation',async({page})=>{
@@ -232,6 +261,7 @@ test('quick return: multi-file references, one active request, reload and explic
  await page.getByLabel(/Prompt draft/).fill('Quick scene with product');
  await page.getByLabel('Operation').selectOption('video');
  await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
+ await page.getByText('Advanced composer',{exact:true}).click();
  await page.getByRole('button',{name:'Prepare for Google'}).click();
  await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
  await expect(page.getByLabel('Import job result')).toBeDisabled();
@@ -241,6 +271,7 @@ test('quick return: multi-file references, one active request, reload and explic
  await page.reload();
  await page.getByRole('button',{name:'Quick return',exact:true}).click();
  await page.getByRole('button',{name:'Quick scene',exact:true}).click();
+ await page.getByText('Request history & advanced tools',{exact:true}).click();
  await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
  await page.getByRole('checkbox',{name:/I submitted this request myself/}).check();
  const result=await page.evaluateHandle(bytes=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(bytes)],'quick.webm',{type:'video/webm'}));return dt;},Array.from(webm));

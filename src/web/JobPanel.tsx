@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {MediaPreview} from './MediaPanel.tsx';
 import {mediaUrl} from './media.ts';
 import type {Asset,ReferenceSnapshot} from './media.ts';
-export type Job={id:string;account_id:string;account_label:string;surface:'gemini'|'flow';operation:'text'|'image'|'video';state:string;prompt:string;created_at:string;api_status?:string|null;settings_json?:string};
+export type Job={id:string;account_id:string;account_label:string;surface:'gemini'|'flow';operation:'text'|'image'|'video';state:string;prompt:string;created_at:string;draft_version:number;api_status?:string|null;settings_json?:string};
 export type JobDetail={job:Job;packet:{content:string;omitted:number;sha256:string;through_sequence:number;manifest_json:string};assets:Asset[];apiRun:{model:string;status:string;interaction_id:string|null;error_code:string|null}|null;events:{id:string;to_state:string;reason:string;created_at:string}[]};
 export type JobAction={action:'mark_submitted';confirmedIdentity:true}|{action:'resume'|'cancel'}|{action:'import_text';content:string;confirmedIdentity?:true}|{action:'report_failed';content:string};
 export function JobPanel({jobs,detail,busy,locked,accountDisabled,onSelect,onAction,onCopy,onMediaImport,projectId,apiConfigured,browserAvailable,onOpenRequest,onApiExecute}:{jobs:Job[];detail:JobDetail|null;busy:boolean;locked:boolean;accountDisabled:boolean;onSelect:(id:string)=>void;onAction:(input:JobAction)=>void;onCopy:(text:string)=>void;onMediaImport:(file:File,jobId:string,confirmedIdentity?:true)=>void;projectId:string;apiConfigured:boolean;browserAvailable:boolean;onOpenRequest:(copy:boolean)=>void;onApiExecute:(action:'start'|'check')=>void}){
