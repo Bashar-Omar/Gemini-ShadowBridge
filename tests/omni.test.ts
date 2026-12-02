@@ -21,7 +21,7 @@ test('official REST request includes verified refs and settings; real media pers
  const executor=executeOmni(x.w,x.media,'synthetic-key',async(input,init)=>{
   count++;assert.equal(String(input),'https://generativelanguage.googleapis.com/v1beta/interactions');
   assert.equal(init?.method,'POST');assert.equal(new Headers(init?.headers).get('x-goog-api-key'),'synthetic-key');
-  const body=JSON.parse(String(init?.body));assert.equal(body.model,omniModel);assert.equal(body.response_format.duration,'3s');
+  const body=JSON.parse(String(init?.body));assert.equal(body.model,omniModel);assert.equal(body.response_format.duration,'3s');assert.equal(body.response_format.delivery,'uri');
   assert.equal(body.response_format.resolution,'360p');assert.equal(body.input[0].data,png.toString('base64'));assert.match(body.input[1].text,/Preserve packaging/);
   return json(completed);
  });
@@ -152,4 +152,40 @@ test('direct model settings reject mismatched operations and invalid image sizes
  assert.equal(directSpec({operation:'image'}).model,directModels.image);
  assert.throws(()=>directSpec({operation:'image',resolution:'720p'}),/image size/);
  assert.throws(()=>directSpec({operation:'text',modelLabel:omniModel}),/leave model label/);
+});
+
+test('URI video delivery validates metadata and streams original bytes into the existing media store',async()=>{
+ const x=await setup();const calls:string[]=[];
+ try{
+  const executor=executeOmni(x.w,x.media,'synthetic-key',async(url,init)=>{
+   calls.push(String(url));assert.equal(init?.redirect,'error');assert.equal(new Headers(init?.headers).get('x-goog-api-key'),'synthetic-key');
+   if(init?.method==='POST')return json({id:'v1_uri',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',uri:'https://generativelanguage.googleapis.com/v1beta/files/video-123:download?alt=media'}]}]});
+   if(String(url).endsWith('/files/video-123'))return json({name:'files/video-123',state:'ACTIVE',mimeType:'video/mp4',sizeBytes:String(mp4.length)});
+   assert.equal(String(url),'https://generativelanguage.googleapis.com/v1beta/files/video-123:download?alt=media');
+   return new Response(Uint8Array.from(mp4),{headers:{'Content-Type':'video/mp4','Content-Length':String(mp4.length)}});
+  });
+  const r=await executor.execute(x.jid,'start');
+  assert.equal(r.apiRun?.status,'completed');assert.deepEqual(readFileSync((await x.media.open(x.p,r.assets[0].id)).path),mp4);assert.equal(calls.length,3);
+  await assert.rejects(executor.execute(x.jid,'start'),/resend/);assert.equal(calls.length,3);
+ }finally{x.cleanup();}
+});
+test('URI processing and retrieval failures preserve the original interaction; no arbitrary URL or second generation',async()=>{
+ for(const scenario of ['processing','foreign','download-rejected','oversize']){
+  const x=await setup();let posts=0,gets=0;
+  try{
+   const executor=executeOmni(x.w,x.media,'synthetic-key',async(url,init)=>{
+    const u=String(url);
+    if(init?.method==='POST'){posts++;return json({id:'v1_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',uri:scenario==='foreign'?'https://evil.example/files/video-123':'files/video-123'}]}]});}
+    gets++;assert.ok(u.startsWith('https://generativelanguage.googleapis.com/'));
+    if(u.endsWith('/interactions/v1_fixture'))return json(completed);
+    if(u.endsWith('/files/video-123'))return json({name:'files/video-123',mimeType:'video/mp4',state:scenario==='processing'?'PROCESSING':'ACTIVE',sizeBytes:scenario==='oversize'?String(251*1024*1024):String(mp4.length)});
+    assert.equal(scenario,'download-rejected');return json({},403);
+   });
+   const r=await executor.execute(x.jid,'start');
+   assert.equal(r.apiRun?.status,scenario==='processing'?'pending':'unknown');
+   assert.equal(r.apiRun?.interaction_id,'v1_fixture');assert.equal(r.assets.length,0);
+   if(scenario==='foreign')assert.equal(gets,0);
+   assert.equal((await executor.execute(x.jid,'check')).apiRun?.status,'completed');assert.equal(posts,1);
+  }finally{x.cleanup();}
+ }
 });

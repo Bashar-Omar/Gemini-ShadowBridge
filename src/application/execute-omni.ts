@@ -5,7 +5,7 @@ import {directModels,directSpec,referenceBudget} from '../domain/omni.ts';
 import type {ReferenceSnapshot} from '../domain/media.ts';
 import type {WorkspaceStore} from './ports.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
-import {omniProvider,ProviderHttpError} from '../infrastructure/omni-provider.ts';
+import {generatedFileId,omniProvider,ProviderHttpError} from '../infrastructure/omni-provider.ts';
 import type {ProviderReply} from '../infrastructure/omni-provider.ts';
 export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof createMediaFiles>>,key:string,transport:typeof fetch=fetch){
  const provider=omniProvider(key,transport),fingerprint=createHash('sha256').update(key).digest('hex');
@@ -21,7 +21,17 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
    const text=parts.filter(p=>p.type==='text'&&typeof p.text==='string').map(p=>p.text).join('\n');
    store.completeApiText(jobId,text);return;
   }
-  const output=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[]).find(c=>c.type===operation&&(operation==='video'?c.mime_type==='video/mp4':['image/png','image/jpeg','image/webp'].includes(c.mime_type??''))&&typeof c.data==='string');
+  const output=reply.steps?.filter(s=>s.type==='model_output').flatMap(s=>s.content??[]).find(c=>c.type===operation&&(operation==='video'?c.mime_type==='video/mp4':['image/png','image/jpeg','image/webp'].includes(c.mime_type??''))&&(typeof c.data==='string'||(operation==='video'&&typeof c.uri==='string')));
+  if(operation==='video'&&output?.uri&&!output.data){
+   if(!store.getJob(jobId).apiRun?.interaction_id)throw new Error('Missing recoverable interaction ID');
+   const id=generatedFileId(output.uri),state=await provider.generatedFileState(id);
+   if(state==='PROCESSING'){store.updateApi(jobId,{status:'pending',errorCode:'FILE_PROCESSING'});return;}
+   if(state==='FAILED'){store.updateApi(jobId,{status:'failed',errorCode:'PROVIDER_FILE_FAILED'});return;}
+   const body=await provider.downloadGeneratedVideo(id);
+   try{await media.import(projectId,'omni-'+jobId+'.mp4',body as unknown as AsyncIterable<Uint8Array>,jobId,'api');}
+   finally{if(!body.locked)await body.cancel().catch(()=>{});}
+   return;
+  }
   if(!output?.data||output.data.length>88*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(output.data))throw new Error('Missing or invalid inline media');
   const bytes=Buffer.from(output.data,'base64');
   async function* stream(){yield bytes;}
@@ -55,13 +65,18 @@ export function executeOmni(store:WorkspaceStore,media:Awaited<ReturnType<typeof
     }
     parts.push({type:'text',text:String(detail.packet.content)});
     store.beginApi(jobId,fingerprint);
-    try{await consume(jobId,projectId,await provider.create({model:run.model,input:parts,response_format:spec.responseFormat,store:true}));}
+    // Keep the dispatch outcome distinct from subsequent file retrieval. A 4xx while
+    // downloading an accepted result does not mean generation was rejected.
+    let reply:ProviderReply;
+    try{reply=await provider.create({model:run.model,input:parts,response_format:spec.operation==='video'?{...spec.responseFormat,delivery:'uri'}:spec.responseFormat,store:true});}
     catch(e){
      const code=e instanceof ProviderHttpError?e.code:'OUTCOME_OR_IMPORT_UNKNOWN';
      // Rejections are terminal. A timeout/5xx/invalid reply may have been accepted and billed.
      const rejected=e instanceof ProviderHttpError&&[400,401,402,403,404,422,429].includes(e.status);
      store.updateApi(jobId,{status:rejected?'failed':'unknown',errorCode:code});
+     return store.getJob(jobId);
     }
+    try{await consume(jobId,projectId,reply);}catch{store.updateApi(jobId,{status:'unknown',errorCode:'CHECK_OR_IMPORT_FAILED'});}
    }
    return store.getJob(jobId);
   }finally{busy=false;}

@@ -1,6 +1,22 @@
 import {DomainError} from '../domain/rules.ts';
-export type ProviderReply={id?:string;status:string;steps?:{type:string;content?:{type:string;mime_type?:string;data?:string;text?:string}[]}[]};
-const base='https://generativelanguage.googleapis.com/v1beta/interactions';
+import {limits} from '../domain/media.ts';
+export type ProviderReply={id?:string;status:string;steps?:{type:string;content?:{type:string;mime_type?:string;data?:string;text?:string;uri?:string}[]}[]};
+const origin='https://generativelanguage.googleapis.com';
+const base=origin+'/v1beta/interactions';
+const fileId=/^[A-Za-z0-9_-]{1,128}$/;
+// Accept documented Google Files resource names/URIs, never arbitrary network destinations.
+// Rebuild the request URL from the validated ID; no caller or upstream-provided query is forwarded.
+export function generatedFileId(uri:string){
+ const match=/^(?:files\/|https:\/\/generativelanguage\.googleapis\.com\/v1(?:beta)?\/files\/)([A-Za-z0-9_-]{1,128})(?::download\?alt=media)?$/.exec(uri);
+ if(!match)throw new DomainError('INVALID_PROVIDER_FILE','Unsupported generated file resource.');
+ return match[1];
+}
+async function boundedJson(response:Response,limit:number){
+ if(!response.body)throw new Error('Missing response body');
+ const chunks:Buffer[]=[];let count=0;
+ for await(const chunk of response.body as unknown as AsyncIterable<Uint8Array>){count+=chunk.byteLength;if(count>limit)throw new Error('Response exceeded local limit');chunks.push(Buffer.from(chunk));}
+ return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+}
 export class ProviderHttpError extends Error{
  readonly status:number;
  readonly code:string;
@@ -36,7 +52,26 @@ export function omniProvider(key:string,transport:typeof fetch=fetch){
   if(value.id!==undefined&&(typeof value.id!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(value.id)))throw new Error('Invalid interaction ID');
   return value;
  }
- return {async modelMetadata(model:string){
+ async function fileRequest(id:string,download=false){
+  if(!fileId.test(id))throw new DomainError('INVALID_PROVIDER_FILE','Invalid generated file ID.');
+  const response=await transport(origin+'/v1beta/files/'+id+(download?':download?alt=media':''),{method:'GET',redirect:'error',headers:{'x-goog-api-key':key},signal:AbortSignal.timeout(download?180000:15000)});
+  if(!response.ok)throw await safeProviderError(response);
+  return response;
+ }
+ return {async generatedFileState(id:string){
+  const value=await boundedJson(await fileRequest(id),256*1024) as {name?:string;state?:string;mimeType?:string;sizeBytes?:string};
+  if(value?.name!=='files/'+id||value.mimeType!=='video/mp4'||!['PROCESSING','ACTIVE','FAILED'].includes(value.state??''))throw new Error('Unexpected generated file metadata');
+  if(value.sizeBytes!==undefined&&(!/^\d+$/.test(value.sizeBytes)||Number(value.sizeBytes)>limits.video))throw new Error('Generated video exceeds local file limit');
+  return value.state as 'PROCESSING'|'ACTIVE'|'FAILED';
+ },async downloadGeneratedVideo(id:string){
+  const response=await fileRequest(id,true);
+  const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  const size=response.headers.get('content-length');
+  if((type&&type!=='video/mp4'&&type!=='application/octet-stream')||(size!==null&&(!/^\d+$/.test(size)||Number(size)>limits.video))||!response.body){
+   await response.body?.cancel();throw new Error('Invalid generated video download');
+  }
+  return response.body;
+ },async modelMetadata(model:string){
   if(!/^[a-z0-9.-]{1,100}$/.test(model))throw new DomainError('API_MODEL','Invalid model.');
   const response=await transport('https://generativelanguage.googleapis.com/v1beta/models/'+model,{method:'GET',redirect:'error',headers:{'x-goog-api-key':key},signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw await safeProviderError(response);
