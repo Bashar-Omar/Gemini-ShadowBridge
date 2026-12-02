@@ -164,4 +164,8 @@ test('chat-first onboarding: start without project setup, optional local API key
  await expect(page.getByLabel(/Prompt draft/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Open navigation'})).toHaveAttribute('aria-expanded','false');
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await page.setViewportSize({width:1440,height:900});await page.reload();
+ await page.getByRole('button',{name:'Start a new chat'}).click();
+ await expect(page.getByLabel(/Prompt draft/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Personal workspace',exact:true})).toHaveCount(1);
 });
