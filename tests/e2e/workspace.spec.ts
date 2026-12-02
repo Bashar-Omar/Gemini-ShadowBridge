@@ -20,7 +20,7 @@ test.beforeAll(async()=>{
   if(init?.method==='GET'&&String(input).endsWith('/v1_pending_chat')){checks++;return new Response(JSON.stringify({id:'v1_pending_chat',status:'completed',steps:[{type:'model_output',content:[{type:'text',text:'Inline recovered answer'}]}]}));}
   apiCalls++;expect(String(input)).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');expect(init?.method).toBe('POST');
   const body=JSON.parse(String(init?.body));
-  if(body.input.some((p:{text?:string})=>p.text?.includes('One click pending test')))return new Response(JSON.stringify({id:'v1_pending_chat',status:'in_progress'}));
+  if(body.input.some((p:{text?:string})=>p.text?.includes('NEXT TASK\nOne click pending test\n\n')))return new Response(JSON.stringify({id:'v1_pending_chat',status:'in_progress'}));
   if(body.model==='gemini-3.8-flash'||body.model==='gemini-nano-banana-2.1'){const text=body.model==='gemini-3.8-flash';expect(body.response_format.type).toBe(text?'text':'image');return new Response(JSON.stringify({id:'v1_browser_'+apiCalls,status:'completed',steps:[{type:'model_output',content:[text?{type:'text',text:'Synthetic creative answer'}:{type:'image',mime_type:'image/png',data:png.toString('base64')}]}]}));}
   expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
   return new Response(JSON.stringify({id:'v1_browser_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]}),{status:200,headers:{'Content-Type':'application/json'}});
@@ -67,8 +67,8 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  await expect(prompt).toHaveAttribute('dir','auto');
  await page.getByLabel('Operation').selectOption('video');
  await page.getByLabel('Aspect ratio').selectOption('9:16');
- await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
  await page.getByText('Advanced composer',{exact:true}).click();
+ await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
  await page.getByRole('button',{name:'Prepare for Google'}).click();
  await expect(page.getByText('Manual job prepared and saved.')).toBeVisible();
  await page.getByText('Request details & references',{exact:true}).click();
@@ -87,7 +87,7 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  const video=page.locator('video').first();await expect(video).toBeVisible();
  await expect.poll(()=>video.evaluate(el=>(el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1);
  const downloadPromise=page.waitForEvent('download');
- await page.getByRole('link',{name:'Download original'}).first().click();
+ await page.getByRole('region',{name:'Chat history'}).getByRole('link',{name:'Download original'}).first().click();
  const download=await downloadPromise;expect(readFileSync(await download.path())).toEqual(webm);
  await page.reload();
  await page.getByRole('button',{name:'Synthetic campaign',exact:true}).click();
@@ -136,7 +136,7 @@ test('real browser: direct API video preparation, explicit billing confirmation,
  await expect(page.getByRole('heading',{name:/API result · omni-/})).toBeVisible();
  expect(apiCalls).toBe(before+1);
  const downloadPromise=page.waitForEvent('download');
- await page.getByRole('link',{name:'Download original'}).first().click();
+ await page.getByRole('region',{name:'Chat history'}).getByRole('link',{name:'Download original'}).first().click();
  const download=await downloadPromise;expect(readFileSync(await download.path())).toEqual(mp4);
  await page.reload();
  await page.getByRole('button',{name:'Direct API synthetic',exact:true}).click();
@@ -191,8 +191,12 @@ test('one-click direct chat: no modal, inline result, automatic GET recovery, em
  await page.getByLabel('Chat title').fill('One click chat');
  await page.getByRole('button',{name:'Add chat',exact:true}).click();
  await expect(page.getByLabel(/Prompt draft/)).toBeEnabled();
- await page.getByLabel('Execution mode').selectOption('api');
+ const beforeBrowser=browserCalls.length;
  await page.getByLabel(/Prompt draft/).fill('One click pending test');
+ await expect(page.getByLabel('Execution mode')).toHaveValue('none');
+ await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+ expect(browserCalls.length).toBe(beforeBrowser);expect(apiCalls).toBe(before);
+ await page.getByLabel('Execution mode').selectOption('api');
  await page.getByLabel(/Prompt draft/).press('Enter');
  await expect(page.getByRole('region',{name:'Chat history'}).getByText('One click pending test',{exact:true})).toBeVisible();
  await expect(page.getByRole('region',{name:'Chat history'}).getByText('Inline recovered answer',{exact:true})).toBeVisible({timeout:20000});
@@ -203,7 +207,7 @@ test('one-click direct chat: no modal, inline result, automatic GET recovery, em
  await page.getByRole('button',{name:'Send (paid API)'}).click();
  await expect(page.getByRole('region',{name:'Chat history'}).locator('img')).toBeVisible();
  await expect(page.getByLabel(/Prompt draft/)).toHaveValue('');
- expect(apiCalls).toBe(before+2);expect(dialogs).toEqual([]);
+ expect(apiCalls).toBe(before+2);expect(dialogs).toEqual([]);expect(browserCalls.length).toBe(beforeBrowser);
  await expect(page.getByText('Request history & advanced tools',{exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Requests & results'})).not.toBeVisible();
  await page.reload();
@@ -240,6 +244,8 @@ test('chat-first onboarding: start without project setup, optional local API key
  await page.getByRole('button',{name:'Open navigation'}).click();
  await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Workspace/}).click();
  await expect(page.getByLabel(/Prompt draft/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Configure generation connection'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'Open navigation'})).toHaveAttribute('aria-expanded','false');
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await page.setViewportSize({width:1440,height:900});await page.reload();
@@ -271,8 +277,8 @@ test('quick return: multi-file references, one active request, reload and explic
  await expect(page.getByText('Draft references (3/8)')).toBeVisible();
  await page.getByLabel(/Prompt draft/).fill('Quick scene with product');
  await page.getByLabel('Operation').selectOption('video');
- await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
  await page.getByText('Advanced composer',{exact:true}).click();
+ await page.getByLabel('Account alias').selectOption({label:'Local test alias · flow'});
  await page.getByRole('button',{name:'Prepare for Google'}).click();
  await expect(page.getByRole('heading',{name:'video · prepared'})).toBeVisible();
  await expect(page.getByLabel('Import job result')).toBeDisabled();
