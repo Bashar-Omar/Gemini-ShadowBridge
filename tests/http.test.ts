@@ -17,3 +17,19 @@ test('continuity and message history require local session and validate cursors;
   assert.equal((await app.inject({url:path+'/continuity',headers:{...headers,origin:'https://evil.example'}})).statusCode,403);
  }finally{await app.close();db.close();}
 });
+
+test('local runtime shutdown is explicit, session protected and unavailable in test-only runtime',async()=>{
+ const db=openDatabase(':memory:');const w=workspace(createWorkspaceStore(db)),app=createApp(w,{port:4317,dist:'dist'});
+ const host='127.0.0.1:4317',origin='http://'+host;
+ try{
+  const health=(await app.inject({url:'/api/v1/health',headers:{host}})).json().data;
+  assert.equal(health.application,'gemini-shadowbridge');assert.equal(health.launcherProtocol,1);
+  const token=(await app.inject({url:'/api/v1/session',headers:{host}})).json().data.token,headers={host,origin,'x-shadowbridge-session':token};
+  assert.equal((await app.inject({url:'/api/v1/runtime',headers})).json().data.shutdownAvailable,false);
+  const url='/api/v1/runtime/shutdown';
+  assert.equal((await app.inject({url,method:'POST',headers:{host,origin},payload:{confirm:true}})).statusCode,401);
+  assert.equal((await app.inject({url,method:'POST',headers:{...headers,origin:'https://example.com'},payload:{confirm:true}})).statusCode,403);
+  assert.equal((await app.inject({url,method:'POST',headers,payload:{confirm:false}})).statusCode,400);
+  assert.equal((await app.inject({url,method:'POST',headers,payload:{confirm:true}})).statusCode,503);
+ }finally{await app.close();db.close();}
+});

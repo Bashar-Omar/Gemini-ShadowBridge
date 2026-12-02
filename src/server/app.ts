@@ -14,13 +14,14 @@ import {directModels} from '../domain/omni.ts';
 import {executeOmni} from '../application/execute-omni.ts';
 import {mediaRoutes} from './media-routes.ts';
 import type {createMediaFiles} from '../infrastructure/media-files.ts';
-export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>;browser?:BrowserLauncher}){
+export function createApp(service:ReturnType<typeof workspace>,options:{port:number;dist:string;media?:Awaited<ReturnType<typeof createMediaFiles>>;omni?:ReturnType<typeof executeOmni>;browser?:BrowserLauncher;shutdown?:()=>Promise<void>}){
  const app=Fastify({logger:false,bodyLimit:128*1024,requestTimeout:300000,trustProxy:false});
  const host='127.0.0.1:'+options.port,origin='http://'+host;
  const token=randomBytes(32).toString('hex');
- let omni=options.omni;let apiActive=false;
+ let omni=options.omni;let apiActive=false;let closing=false;
  app.addHook('onRequest',async(req,reply)=>{
   reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('X-Frame-Options','DENY').header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  if(closing)throw new DomainError('SHUTTING_DOWN','The local workspace is shutting down.',503);
   // Only the public app shell may be opened by a cross-site top-level navigation.
   const shellNavigation=req.method==='GET'&&req.url.split('?')[0]==='/'&&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document'&&!req.headers.origin;
   if(req.headers.host!==host||(!shellNavigation&&req.headers['sec-fetch-site']==='cross-site')||(req.headers.origin&&req.headers.origin!==origin))throw new DomainError('FORBIDDEN','Local origin required.',403);
@@ -79,7 +80,17 @@ export function createApp(service:ReturnType<typeof workspace>,options:{port:num
   if(apiActive)throw new DomainError('API_BUSY','One API request at a time.',409);
   apiActive=true;try{return wrap(await omni.execute(id(r),x.action));}finally{apiActive=false;}
  });
- app.get(p+'/health',()=>wrap({status:'ok'}));
+ app.get(p+'/health',()=>wrap({status:'ok',application:'gemini-shadowbridge',launcherProtocol:1}));
+ app.get(p+'/runtime',()=>wrap({mode:'local',shutdownAvailable:!!options.shutdown}));
+ app.post(p+'/runtime/shutdown',async(r,reply)=>{
+  z.object({confirm:z.literal(true)}).strict().parse(r.body);
+  if(!options.shutdown)throw new DomainError('SHUTDOWN_UNAVAILABLE','This runtime cannot be shut down from the workspace.',503);
+  if(apiActive)throw new DomainError('API_BUSY','Wait for the current generation or check to finish.',409);
+  closing=true;
+  // Drain existing requests after the acknowledgement has been transmitted.
+  reply.raw.once('finish',()=>{void options.shutdown!().catch(()=>{process.exitCode=1;});});
+  return wrap({status:'shutdown_requested'});
+ });
  app.get(p+'/session',(_r,reply)=>{reply.header('Set-Cookie','sb_media='+token+'; HttpOnly; SameSite=Strict; Path=/api/v1/media/');return wrap({token});});
  if(options.media)mediaRoutes(app,service,options.media);
  app.get(p+'/projects',()=>wrap(service.projects()));

@@ -15,7 +15,8 @@
     "test:integration": "node --test tests/workspace.test.ts tests/http.test.ts tests/jobs.test.ts tests/media.test.ts tests/upgrade.test.ts tests/omni.test.ts tests/browser-session.test.ts",
     "lint": "eslint .",
     "test:smoke": "node --test tests/build.smoke.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "launch:local": "node src/launcher/main.ts"
   },
   "dependencies": {
     "fastify": "5.12.8",
