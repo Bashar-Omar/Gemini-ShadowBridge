@@ -9,7 +9,7 @@ import {createMediaFiles} from '../../src/infrastructure/media-files.ts';
 import {createApp} from '../../src/server/app.ts';
 import {executeOmni} from '../../src/application/execute-omni.ts';
 import {png,webm,mp4} from '../fixtures/media.ts';
-let apiCalls=0;
+let apiCalls=0;const browserCalls:string[]=[];
 let dir:string,db:ReturnType<typeof openDatabase>,app:ReturnType<typeof createApp>;
 test.beforeAll(async()=>{
  dir=mkdtempSync(join(tmpdir(),'sb-browser-'));
@@ -20,7 +20,7 @@ test.beforeAll(async()=>{
   const body=JSON.parse(String(init?.body));expect(body.model).toBe('gemini-omni-1.2-flash');expect(body.response_format.duration).toBe('3s');expect(body.input.some((part:{type:string;data?:string})=>part.type==='image'&&part.data===png.toString('base64'))).toBe(true);
   return new Response(JSON.stringify({id:'v1_browser_fixture',status:'completed',steps:[{type:'model_output',content:[{type:'video',mime_type:'video/mp4',data:mp4.toString('base64')}]}]}),{status:200,headers:{'Content-Type':'application/json'}});
  });
- app=createApp(service,{port:4318,dist:resolve('dist'),media,omni});
+ app=createApp(service,{port:4318,dist:resolve('dist'),media,omni,browser:{async status(){return {available:true,browser:'Chrome'};},async open(id,surface){browserCalls.push(id+':'+surface);return {opened:true,browser:'Chrome'};}}});
  await app.listen({host:'127.0.0.1',port:4318});
 });
 test.afterAll(async()=>{try{await app?.close();}finally{db?.close();if(dir)rmSync(dir,{recursive:true,force:true});}});
@@ -42,8 +42,10 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  await page.getByRole('button',{name:/Add Google account/}).click();
  await page.getByLabel('Account alias').fill('Local test alias');
  await page.getByLabel('Surface').selectOption('flow');
- await page.getByRole('button',{name:'Add alias'}).click();
+ await page.getByRole('button',{name:'Save & open browser'}).click();
  await expect(page.getByText('Local test alias',{exact:true}).first()).toBeVisible();
+ await expect(page.getByText(/Browser launched/)).toBeVisible();
+ const launched=browserCalls.at(-1);expect(launched).toMatch(/:flow$/);
  await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Workspace/}).click();
  await page.getByRole('button',{name:'Media',exact:true}).click();
  await page.getByLabel('Import reference file').setInputFiles({name:'reference.png',mimeType:'image/png',buffer:png});
@@ -67,6 +69,11 @@ test('real browser: persisted project, reference, Arabic prompt, local media res
  await expect(page.getByRole('heading',{name:'Saved reference manifest'})).toBeVisible();
  await expect(page.getByLabel('Saved context packet')).toHaveValue(/Preserve product shape/);
  await expect(page.getByLabel('Saved context packet')).toHaveValue(/reference\.png/);
+ await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+ await page.getByRole('button',{name:/Copy prompt & open account/}).click();
+ await expect(page.getByText(/Prompt copied and account window launched/)).toBeVisible();
+ expect(browserCalls.at(-1)).toBe(launched);
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('Preserve product shape');
  page.once('dialog',dialog=>dialog.accept());
  await page.getByRole('button',{name:'Mark submitted by me'}).click();
  await page.getByLabel('Import job result').setInputFiles({name:'scene.webm',mimeType:'video/webm',buffer:webm});
@@ -145,9 +152,9 @@ test('chat-first onboarding: start without project setup, optional local API key
  await page.getByRole('complementary',{name:'Navigation'}).getByRole('button',{name:/Settings/}).click();
  await expect(page.getByRole('heading',{name:'Google subscription accounts'})).toBeVisible();
  await page.getByRole('button',{name:/Add Google account/}).click();
- await expect(page.getByRole('link',{name:/Open Gemini to sign in/})).toHaveAttribute('href','https://gemini.google.com/');
+ await expect(page.getByText(/We open a separate browser profile/)).toBeVisible();
  await page.getByLabel('Account alias').fill('Browser account');
- await page.getByRole('button',{name:'Add alias'}).click();
+ await page.getByRole('button',{name:'Save & open browser'}).click();
  await expect(page.getByText('Browser account',{exact:true})).toBeVisible();
  await page.getByText('Change or remove connection',{exact:true}).click();
  await page.getByLabel('Developer API key').fill('synthetic_ui_only_key_123456789');
