@@ -92,6 +92,8 @@ test('real browser: direct API video preparation, explicit billing confirmation,
  await expect(page.getByRole('heading',{name:'Direct API synthetic'})).toBeVisible();
  await page.getByLabel('Chat title').fill('API scene');
  await page.getByRole('button',{name:'Add chat',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'API scene',exact:true})).toBeVisible();
+ await expect(page.getByLabel('Import reference file')).toBeEnabled();
  await page.getByLabel('Import reference file').setInputFiles({name:'api-reference.png',mimeType:'image/png',buffer:png});
  await expect(page.getByText('Saved original: api-reference.png')).toBeVisible();
  await page.getByRole('button',{name:'Add to draft',exact:true}).click();
